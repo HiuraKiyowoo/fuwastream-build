@@ -77,6 +77,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Button
@@ -104,6 +105,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.fuwanime.ui.theme.AnimeTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.fuwanime.util.statusLabel
@@ -160,6 +162,8 @@ import com.fuwanime.data.notify.NotificationAccess
 import com.fuwanime.data.notify.notificationAccess
 import com.fuwanime.data.notify.openNotificationSettings
 import com.fuwanime.ui.components.ErrorState
+import com.fuwanime.ui.components.AddToListDialog
+import com.fuwanime.ui.components.PersonalRatingNoteCard
 import com.fuwanime.ui.components.NetImage
 import com.fuwanime.ui.components.PosterRow
 import com.fuwanime.ui.components.SectionHeader
@@ -177,11 +181,13 @@ fun DetailRoute(
     onBack: () -> Unit,
     /** [sharedKey] names the image that flies into the player; [thumb] is what the player shows meanwhile. */
     onPlay: (anime: Anime, episode: Episode, sharedKey: String?, thumb: String) -> Unit,
+    /** Opens the AniList trailer on its own stream page (see TrailerPlayerRoute). */
+    onPlayTrailer: (url: String, title: String, thumb: String) -> Unit = { _, _, _ -> },
     onAnimeClick: OpenAnime,
     onGenre: (String) -> Unit,
     onOpenManga: (mangaId: String) -> Unit = {},
 ) {
-    val vm: DetailViewModel = fuwaViewModel(key = "detail") { c, h -> DetailViewModel(c.animeRepository, c.libraryRepository, c.downloadRepository, c.settingsStore, c.animeLinkRepository, c.mangaRepository, h) }
+    val vm: DetailViewModel = fuwaViewModel(key = "detail") { c, h -> DetailViewModel(c.animeRepository, c.libraryRepository, c.downloadRepository, c.settingsStore, c.animeLinkRepository, c.mangaRepository, c.collectionListRepository, h) }
     val state by vm.state.collectAsStateWithLifecycle()
     val favorite by vm.isFavorite.collectAsStateWithLifecycle()
     val collectionStatus by vm.collectionStatus.collectAsStateWithLifecycle()
@@ -214,6 +220,7 @@ fun DetailRoute(
             entryKey,
             onBack,
             onPlay,
+            onPlayTrailer,
             onAnimeClick,
             onGenre,
         )
@@ -236,6 +243,7 @@ private fun DetailScreen(
     entryKey: String,
     onBack: () -> Unit,
     onPlay: (Anime, Episode, String?, String) -> Unit,
+    onPlayTrailer: (url: String, title: String, thumb: String) -> Unit,
     onAnimeClick: OpenAnime,
     onGenre: (String) -> Unit,
 ) {
@@ -245,20 +253,32 @@ private fun DetailScreen(
     val stagger = rememberStaggerState()
     var collectionDialog by rememberSaveable { mutableStateOf(false) }
     var notificationDialog by rememberSaveable { mutableStateOf(false) }
+    var addToListDialog by rememberSaveable { mutableStateOf(false) }
+    val lists by vm.lists.collectAsStateWithLifecycle()
+    val listMemberships by vm.listMemberships.collectAsStateWithLifecycle()
     val resume = remember(progress) { progress.values.maxByOrNull { it.updatedAt } }
     val hazeState = remember { HazeState() }
     // A dark colour from the poster for the header wash and the play button; null keeps the app's own colours.
     val context = LocalContext.current
+    var seed by remember { mutableStateOf<Color?>(null) }
     val tint by produceState<Color?>(null, anime?.poster) {
         val poster = anime?.poster.orEmpty()
-        value = if (poster.isBlank()) null else loadBitmap(context, poster, 64)?.let { bitmap ->
-            val palette = withContext(Dispatchers.Default) { Palette.from(bitmap).generate() }
-            posterTint(palette.darkVibrantSwatch?.rgb, palette.vibrantSwatch?.rgb, palette.dominantSwatch?.rgb)?.let { Color(it) }
+        if (poster.isBlank()) {
+            seed = null
+            value = null
+        } else {
+            loadBitmap(context, poster, 64)?.let { bitmap ->
+                val palette = withContext(Dispatchers.Default) { Palette.from(bitmap).generate() }
+                val vibrant = palette.vibrantSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: palette.dominantSwatch?.rgb
+                seed = vibrant?.let { Color(it) }
+                value = posterTint(palette.darkVibrantSwatch?.rgb, palette.vibrantSwatch?.rgb, palette.dominantSwatch?.rgb)?.let { Color(it) }
+            }
         }
     }
     // Arrives after the first frame: fade it in rather than pop.
     val headerTint by animateColorAsState(tint ?: Color.Transparent, label = "posterTint")
 
+    AnimeTheme(seed) {
     Box(Modifier.fillMaxSize()) {
         // Scrolling while the poster flies used to make it chase the header. Instead of locking the list, the link
         // is dropped the moment the user scrolls mid-transition: the poster settles into the header and scrolls with it.
@@ -348,9 +368,10 @@ private fun DetailScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             resume?.takeUnless { it.isFinished }?.let { remainingLabel(LocalContext.current.resources, it.positionMs, it.durationMs) }?.let {
-                                Text(it, style = MaterialTheme.typography.labelSmall, modifier = Modifier.alpha(0.75f))
+                                Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.alpha(0.75f))
                             }
                         }
                     }
@@ -376,6 +397,18 @@ private fun DetailScreen(
                     ) {
                         Icon(Icons.Rounded.Notifications, stringResource(R.string.ux_notification_title))
                     }
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalIconButton(
+                        onClick = { addToListDialog = true },
+                        modifier = Modifier.size(52.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlaylistAdd,
+                            stringResource(R.string.ux_add_to_list),
+                            tint = if (listMemberships.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
@@ -396,15 +429,27 @@ private fun DetailScreen(
                 }
                 item(key = "synopsis") { Box(Modifier.navEnter(180)) { Synopsis(anime.synopsis) } }
                 item(key = "info") { Box(Modifier.navEnter(200)) { InfoGrid(anime, state.meta) } }
+                item(key = "personal") {
+                    PersonalRatingNoteCard(
+                        rating = preference?.personalRating ?: 0,
+                        note = preference?.personalNote.orEmpty(),
+                        onSave = vm::setPersonal,
+                        modifier = Modifier.navEnter(210).padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                    )
+                }
                 state.meta?.takeIf { it.trailerUrl.isNotBlank() }?.let { meta ->
                     item(key = "trailer") {
-                        val context = LocalContext.current
                         TrailerCard(
                             thumbnail = meta.trailerThumbnail,
                             fallbackThumbnail = anime?.let { a -> a.cover.ifBlank { a.poster } }.orEmpty(),
                             onClick = {
-                                // Trailers play outside the app (YouTube/Dailymotion app or the browser).
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, meta.trailerUrl.toUri())) }
+                                // The trailer plays on its own stream page (Media3, like episodes),
+                                // not in a WebView and not in an external app.
+                                onPlayTrailer(
+                                    meta.trailerUrl,
+                                    anime?.title.orEmpty(),
+                                    meta.trailerThumbnail.ifBlank { anime?.cover.orEmpty() },
+                                )
                             },
                             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
                         )
@@ -548,6 +593,16 @@ private fun DetailScreen(
             onAutoDownload = vm::setAutoDownload,
             onDismiss = { notificationDialog = false },
         )
+    }
+    if (addToListDialog) {
+        AddToListDialog(
+            lists = lists,
+            checkedIds = listMemberships,
+            onToggle = vm::toggleList,
+            onCreate = vm::createListAndAdd,
+            onDismiss = { addToListDialog = false },
+        )
+    }
     }
 }
 

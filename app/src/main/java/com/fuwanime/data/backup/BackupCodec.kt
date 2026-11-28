@@ -6,7 +6,11 @@ import com.fuwanime.data.local.MangaHistoryEntity
 import com.fuwanime.data.local.SearchHistoryEntity
 import com.fuwanime.data.local.WatchDailyEntity
 import com.fuwanime.data.local.WatchHistoryEntity
+import com.fuwanime.data.local.CollectionItemEntity
+import com.fuwanime.data.local.CollectionListEntity
 import com.fuwanime.data.local.ContentPreferenceEntity
+import com.fuwanime.data.local.PlaybackBookmarkEntity
+import com.fuwanime.data.local.SavedSearchFilterEntity
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 
@@ -27,6 +31,12 @@ data class BackupFile(
     val mangaFavorites: List<MangaFavoriteEntity> = emptyList(),
     val mangaHistory: List<MangaHistoryEntity> = emptyList(),
     val contentPreferences: List<ContentPreferenceEntity> = emptyList(),
+    /** v4: custom collection lists and their members (ids are remapped on restore). */
+    val collectionLists: List<CollectionListEntity> = emptyList(),
+    val collectionItems: List<CollectionItemEntity> = emptyList(),
+    /** v4: named search filters and player bookmark moments. */
+    val savedSearchFilters: List<SavedSearchFilterEntity> = emptyList(),
+    val playbackBookmarks: List<PlaybackBookmarkEntity> = emptyList(),
 )
 
 sealed interface BackupResult {
@@ -40,7 +50,7 @@ sealed interface BackupResult {
 internal data class BackupHeader(val format: Int?, val app: String?)
 
 object BackupCodec {
-    const val FORMAT = 3
+    const val FORMAT = 4
     const val APP = "fuwanime"
     const val FILE_NAME = "fuwanime-backup.json"
 
@@ -63,6 +73,7 @@ object BackupCodec {
 /** Bookkeeping keys that describe this install, not the user's choices, stay out of the backup. */
 fun isBackedUpSetting(key: String): Boolean =
     key != "update_last_check_ms" && key != "update_dismissed_tag" && key != "home_last_open_ms" &&
+        key != "bookmark_hint_shown" &&
         !key.startsWith("notify_baseline_") && !key.startsWith("notify_release_") &&
         !key.startsWith("notify_manga_") && !key.startsWith("download_baseline_") && !key.startsWith("backup_")
 
@@ -80,7 +91,7 @@ private val SETTING_TYPES = mapOf(
     "dynamic_color" to "boolean", "amoled_black" to "boolean", "auto_play_next" to "boolean", "auto_pip" to "boolean",
     "download_wifi_only" to "boolean", "notify_new_episodes" to "boolean", "auto_skip_op" to "boolean",
     "notify_ongoing_anime" to "boolean", "notify_new_chapters" to "boolean",
-    "jump_ahead_button" to "boolean", "age_confirmed" to "boolean", "background_audio" to "boolean", "manga_data_saver" to "boolean", "manga_mature" to "boolean", "manga_translate" to "boolean", "manga_auto_scroll" to "boolean",
+    "jump_ahead_button" to "boolean", "age_confirmed" to "boolean", "background_audio" to "boolean", "manga_data_saver" to "boolean", "manga_mature" to "boolean", "manga_translate" to "boolean", "manga_auto_scroll" to "boolean", "manga_keep_screen_on" to "boolean",
     "preferred_quality" to "int", "double_tap_seek_seconds" to "int", "download_quality" to "int", "mobile_data_quality" to "int",
 )
 private val SUPPORTED_TYPES = setOf("string", "boolean", "int", "long", "double")

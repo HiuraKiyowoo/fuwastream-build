@@ -97,6 +97,7 @@
     <string name="watch_cast_main">Main</string>
     <string name="watch_cast_supporting">Supporting</string>
     <string name="watch_trailer">Watch trailer</string>
+    <string name="trailer_embed_error">The trailer can\'t be played here. Try opening it directly on YouTube.</string>
     <string name="watch_read_manga">Read the manga</string>
     <string name="watch_manga_not_found">The manga isn\'t available in Kahoon yet</string>
     <string name="watch_open_external">Open in another player</string>
@@ -110,6 +111,9 @@
     <string name="watch_sleep_timer">Sleep timer</string>
     <string name="watch_sleep_off">Off</string>
     <string name="watch_sleep_end">End of episode</string>
+    <string name="watch_sleep_custom">Custom</string>
+    <string name="watch_sleep_custom_slider_cd">Sleep timer duration slider</string>
+    <string name="watch_sleep_countdown_cd">Sleep timer: %1$s left</string>
     <string name="watch_opening">Opening (OP)</string>
     <string name="watch_op_marked">Marked %1$s – %2$s for every episode of this anime.</string>
     <string name="watch_op_hint">Mark the start and end of the OP once and the Skip OP button appears on other episodes.</string>
@@ -155,4 +159,23 @@
         <item quantity="other">%1$d minutes</item>
     </plurals>
     <string name="watch_mini_episode">Episode %1$s</string>
+    <string name="watch_seek_slider_cd">Playback position slider</string>
+    <string name="watch_seek_position">%1$s of %2$s</string>
+    <string name="watch_bookmark_add">Bookmark moment</string>
+    <string name="watch_bookmark_hint">Bookmark a moment to come back to this second</string>
+    <string name="watch_bookmark_dialog_title">Bookmark a highlight</string>
+    <string name="watch_bookmark_dialog_body">Position %1$s is saved so you can return to this second anytime.</string>
+    <string name="watch_bookmark_label">Label (optional)</string>
+    <string name="watch_bookmark_default_label">Moment %1$s</string>
+    <string name="watch_bookmark_save">Save moment</string>
+    <string name="watch_bookmark_saved">Moment bookmarked at %1$s</string>
+    <string name="watch_bookmark_section">Highlights</string>
+    <string name="watch_bookmark_section_count">Highlights (%1$d)</string>
+    <string name="watch_bookmark_empty">No moments yet. Tap the bookmark icon in the player to mark your favorite second.</string>
+    <string name="watch_bookmark_sheet_hint">Save your favorite seconds, then tap a moment to jump back to it.</string>
+    <string name="watch_bookmark_at">Bookmark at %1$s</string>
+    <string name="watch_bookmark_delete_cd">Delete moment</string>
+    <string name="watch_bookmark_delete_title">Delete moment?</string>
+    <string name="watch_bookmark_delete_msg">The moment “%1$s” will be deleted.</string>
+    <string name="watch_bookmark_deleted">Moment deleted</string>
 </resources>

@@ -97,6 +97,7 @@
     <string name="watch_cast_main">Utama</string>
     <string name="watch_cast_supporting">Sampingan</string>
     <string name="watch_trailer">Tonton treler</string>
+    <string name="trailer_embed_error">Treler tidak boleh dimainkan di sini. Cuba buka terus di YouTube.</string>
     <string name="watch_read_manga">Baca versi manga</string>
     <string name="watch_manga_not_found">Versi manga belum tersedia di Kahoon</string>
     <string name="watch_open_external">Buka dalam pemain lain</string>
@@ -110,6 +111,9 @@
     <string name="watch_sleep_timer">Pemasa tidur</string>
     <string name="watch_sleep_off">Mati</string>
     <string name="watch_sleep_end">Hujung episod</string>
+    <string name="watch_sleep_custom">Suai</string>
+    <string name="watch_sleep_custom_slider_cd">Penggelangsar durasi pemasa tidur</string>
+    <string name="watch_sleep_countdown_cd">Pemasa tidur: %1$s lagi</string>
     <string name="watch_opening">Pembukaan (OP)</string>
     <string name="watch_op_marked">Ditanda %1$s – %2$s untuk semua episod anime ini.</string>
     <string name="watch_op_hint">Tandakan awal dan akhir OP sekali, butang Langkau OP muncul pada episod lain.</string>
@@ -149,4 +153,23 @@
         <item quantity="other">%1$d minit</item>
     </plurals>
     <string name="watch_mini_episode">Episod %1$s</string>
+    <string name="watch_seek_slider_cd">Penggelangsar kedudukan main balik</string>
+    <string name="watch_seek_position">%1$s daripada %2$s</string>
+    <string name="watch_bookmark_add">Tanda momen</string>
+    <string name="watch_bookmark_hint">Tanda momen untuk kembali ke detik ini</string>
+    <string name="watch_bookmark_dialog_title">Tanda momen menarik</string>
+    <string name="watch_bookmark_dialog_body">Kedudukan %1$s disimpan supaya anda boleh kembali ke detik ini pada bila-bila masa.</string>
+    <string name="watch_bookmark_label">Label (pilihan)</string>
+    <string name="watch_bookmark_default_label">Momen %1$s</string>
+    <string name="watch_bookmark_save">Simpan momen</string>
+    <string name="watch_bookmark_saved">Momen ditanda pada %1$s</string>
+    <string name="watch_bookmark_section">Momen menarik</string>
+    <string name="watch_bookmark_section_count">Momen menarik (%1$d)</string>
+    <string name="watch_bookmark_empty">Belum ada momen. Ketik ikon penanda buku dalam pemain untuk menandakan detik kegemaran anda.</string>
+    <string name="watch_bookmark_sheet_hint">Simpan detik kegemaran anda, kemudian ketik momen untuk kembali ke sana.</string>
+    <string name="watch_bookmark_at">Tanda pada %1$s</string>
+    <string name="watch_bookmark_delete_cd">Padam momen</string>
+    <string name="watch_bookmark_delete_title">Padam momen?</string>
+    <string name="watch_bookmark_delete_msg">Momen “%1$s” akan dipadam.</string>
+    <string name="watch_bookmark_deleted">Momen dipadam</string>
 </resources>

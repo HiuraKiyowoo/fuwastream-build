@@ -9,17 +9,17 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-// MangaKakalot / KakaManga-family English catalogue (kakamanga.com, mangakakalot.gg, etc.),
+// MangaKakalot / KakaManga-family English catalogue (katamanga.com, kakamanga.com, etc.),
 // based on audited structure: detail /manga/<slug>, chapters via /api/manga/<slug>/chapters (JSON),
-// reader /manga/<slug>/<chapter-slug> with .container-chapter-reader images.
+// reader /manga/<slug>/<chapter-slug> with chapter images (2xstorage or container-chapter-reader).
 const val KK_PREFIX = "kk:"
 
 fun isKakaMangaId(id: String): Boolean = id.startsWith(KK_PREFIX)
 
 class KakaMangaSource(private val client: OkHttpClient) {
     private val mirrors = listOf(
+        "https://www.katamanga.com",
         "https://www.kakamanga.com",
-        "https://www.mangakakalot.gg",
         "https://www.natomanga.com",
         "https://www.nelomanga.com",
     )
@@ -182,15 +182,44 @@ class KakaMangaSource(private val client: OkHttpClient) {
             if (slug !in out) out[slug] = Manga(idFor(slug, base), title, img, "", emptyList(), MangaStatus.UNKNOWN, null, null)
         }
         if (out.isEmpty()) {
-            val generic = Regex("""<a[^>]+href="[^"]*/manga/([^"/?#]+)"[^>]*title="([^"]+)"[^>]*>""")
-            for (m in generic.findAll(html)) {
-                val slug = m.groupValues[1]
-                if (slug in setOf("list", "search", "genre", "latest", "hot")) continue
-                val title = htmlText(m.groupValues[2]).trim()
-                if (slug !in out && title.isNotBlank()) out[slug] = Manga(idFor(slug, base), title, null, "", emptyList(), MangaStatus.UNKNOWN, null, null)
+            val generic = listOf(
+                Regex("""<a[^>]+href="[^"]*/manga/([^"/?#]+)"[^>]*title="([^"]+)"[^>]*>"""),
+                Regex("""<a[^>]+title="([^"]+)"[^>]*href="[^"]*/manga/([^"/?#]+)"[^>]*>"""),
+            )
+            for (re in generic) {
+                for (m in re.findAll(html)) {
+                    val slug: String
+                    val titleRaw: String
+                    if (re.pattern.contains("href=\"[^\"]*/manga/([^\"/?#]+)\"[^>]*title")) {
+                        slug = m.groupValues[1]
+                        titleRaw = m.groupValues[2]
+                    } else {
+                        titleRaw = m.groupValues[1]
+                        slug = m.groupValues[2]
+                    }
+                    if (slug in setOf("list", "search", "genre", "latest", "hot")) continue
+                    val title = htmlText(titleRaw).trim()
+                    if (slug !in out && title.isNotBlank()) out[slug] = Manga(idFor(slug, base), title, null, "", emptyList(), MangaStatus.UNKNOWN, null, null)
+                }
             }
         }
-        return out.values.toList()
+        val types = typesBySlug(html)
+        return out.values.map { m ->
+            types[m.id.removePrefix(KK_PREFIX).substringBefore('|')]?.let { m.copy(type = it) } ?: m
+        }
+    }
+
+    /** Card labels ("Manga"/"Manhwa"/"Manhua") keyed by slug, so list filters do not mix formats. */
+    private fun typesBySlug(html: String): Map<String, String> {
+        val out = HashMap<String, String>()
+        val typeRe = Regex("""<span[^>]*>\s*(Manhwa|Manhua|Manga)\s*</span>""", RegexOption.IGNORE_CASE)
+        for (m in typeRe.findAll(html)) {
+            val type = normalizedType(m.groupValues[1]) ?: continue
+            val after = html.substring(m.range.last + 1, minOf(html.length, m.range.last + 1_000))
+            val slug = Regex("""href="/manga/([^"/?#]+)"""").find(after)?.groupValues?.get(1) ?: continue
+            out.putIfAbsent(slug, type)
+        }
+        return out
     }
 
     internal fun parseDetail(html: String, slug: String, base: String): Manga {
@@ -221,6 +250,12 @@ class KakaMangaSource(private val client: OkHttpClient) {
         )
         val alts = Regex("""Alternative[^<]*</[^>]+>\s*([^<]+)""", RegexOption.IGNORE_CASE).find(infoBlock)?.groupValues?.getOrNull(1)
             ?.split(';', ',', '/')?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
+        val type = Regex("""(?s)"genre"\s*:\s*\[(.*?)\]""").find(html)?.groupValues?.getOrNull(1)
+            ?.let { Regex(""""(Manhwa|Manhua|Manga)"""", RegexOption.IGNORE_CASE).find(it)?.groupValues?.getOrNull(1) }
+            ?: Regex("""(?s)>\s*(?:Type|Format)\s*<.{0,300}?>\s*(Manhwa|Manhua|Manga)\s*<""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.getOrNull(1)
+            ?: Regex("""<span[^>]*class="[^"]*(?:font-bold|uppercase)[^"]*"[^>]*>\s*(Manhwa|Manhua|Manga)\s*</span>""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.getOrNull(1)
         return Manga(
             id = idFor(slug, base),
             title = title,
@@ -231,7 +266,7 @@ class KakaMangaSource(private val client: OkHttpClient) {
             year = null,
             author = authors.joinToString().ifBlank { null },
             altTitles = alts,
-            type = "Manga",
+            type = normalizedType(type) ?: "Manga",
         )
     }
 
@@ -316,6 +351,13 @@ class KakaMangaSource(private val client: OkHttpClient) {
 
     private fun slugify(name: String): String = name.lowercase(Locale.ENGLISH)
         .replace(Regex("[^a-z0-9]+"), "-").trim('-')
+
+    private fun normalizedType(raw: String?): String? = when (raw?.trim()?.lowercase(Locale.ENGLISH)) {
+        "manga" -> "Manga"
+        "manhwa" -> "Manhwa"
+        "manhua" -> "Manhua"
+        else -> null
+    }
 
     private fun parseIsoDate(raw: String): Long {
         val s = raw.trim()

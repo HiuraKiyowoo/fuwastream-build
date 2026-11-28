@@ -5,10 +5,13 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
@@ -20,12 +23,13 @@ import kotlinx.coroutines.CancellationException
 
 /**
  * Translates a manga chapter in the background so it can continue after the reader is closed.
- * Pages are cached on disk by [IsMangaChapterTranslator]; partially translated chapters resume on retry.
+ * Pages are cached on disk by the manga chapter translator; partially translated chapters resume on retry.
  */
 class MangaTranslateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
         val chapterId = inputData.getString(KEY_CHAPTER) ?: return Result.failure()
+        val sourceLanguage = mangaTranslateSourceLanguage(chapterId, inputData.getString(KEY_SOURCE_LANGUAGE))
         val mangaTitle = inputData.getString(KEY_MANGA_TITLE).orEmpty()
         val chapterLabel = inputData.getString(KEY_CHAPTER_LABEL).orEmpty()
         val c = (applicationContext as FuwaApp).container
@@ -39,7 +43,12 @@ class MangaTranslateWorker(context: Context, params: WorkerParameters) : Corouti
             if (cached != null) {
                 return Result.success(workDataOf(KEY_DONE to pages.size, KEY_TOTAL to pages.size))
             }
-            val translated = c.mangaTranslator.translateChapter(chapterId, pages, applicationContext.cacheDir) { done, total ->
+            val translated = c.mangaTranslator.translateChapter(
+                chapterId,
+                pages,
+                applicationContext.cacheDir,
+                sourceLanguage,
+            ) { done, total ->
                 // Progress callbacks are not suspending; use the async WorkManager APIs here.
                 runCatching { setForegroundAsync(info(title, done, total)) }
                 setProgressAsync(workDataOf(KEY_DONE to done, KEY_TOTAL to total))
@@ -48,6 +57,7 @@ class MangaTranslateWorker(context: Context, params: WorkerParameters) : Corouti
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.w(TAG, "chapter=$chapterId attempt=${runAttemptCount + 1} failed: ${e.message}", e)
             if (runAttemptCount < 2) {
                 Result.retry()
             } else {
@@ -86,22 +96,36 @@ class MangaTranslateWorker(context: Context, params: WorkerParameters) : Corouti
         const val KEY_CHAPTER = "chapterId"
         const val KEY_MANGA_TITLE = "mangaTitle"
         const val KEY_CHAPTER_LABEL = "chapterLabel"
+        const val KEY_SOURCE_LANGUAGE = "sourceLanguage"
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
         const val KEY_ERROR = "error"
         private const val CHANNEL_ID = "manga_translate"
         private const val NOTIFICATION_ID_BASE = 7_401
+        private const val TAG = "MangaTranslateWorker"
 
         fun uniqueName(chapterId: String): String = "manga_translate_$chapterId"
 
         /** Enqueues (or keeps) a background translation for [chapterId]. */
-        fun enqueue(context: Context, chapterId: String, mangaTitle: String, chapterLabel: String) {
+        fun enqueue(
+            context: Context,
+            chapterId: String,
+            mangaTitle: String,
+            chapterLabel: String,
+            sourceLanguage: String = "en",
+        ) {
             val request = OneTimeWorkRequestBuilder<MangaTranslateWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build(),
+                )
                 .setInputData(
                     workDataOf(
                         KEY_CHAPTER to chapterId,
                         KEY_MANGA_TITLE to mangaTitle,
                         KEY_CHAPTER_LABEL to chapterLabel,
+                        KEY_SOURCE_LANGUAGE to mangaTranslateSourceLanguage(chapterId, sourceLanguage),
                     ),
                 )
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)

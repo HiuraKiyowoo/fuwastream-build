@@ -117,10 +117,13 @@ import com.fuwanime.ui.home.HomeRoute
 import com.fuwanime.ui.library.LibraryRoute
 import com.fuwanime.ui.legal.LegalRoute
 import com.fuwanime.ui.player.PlayerRoute
+import com.fuwanime.ui.detail.TrailerPlayerRoute
 import com.fuwanime.ui.schedule.ScheduleRoute
 import com.fuwanime.ui.profile.ProfileRoute
 import com.fuwanime.ui.settings.SettingsRoute
 import com.fuwanime.ui.stats.StatsRoute
+import com.fuwanime.ui.transfer.QrExportRoute
+import com.fuwanime.ui.transfer.QrScanRoute
 
 internal object Routes {
     const val HOME = "home"
@@ -129,7 +132,10 @@ internal object Routes {
     const val LIBRARY = "library"
     const val DETAIL = "detail/{animeId}?from={from}"
     const val PLAYER = "player/{animeId}/{episodeId}?number={number}&thumb={thumb}&shared={shared}"
+    const val TRAILER = "trailer?url={url}&title={title}&thumb={thumb}"
     const val SETTINGS = "settings"
+    const val QR_EXPORT = "qr_export"
+    const val QR_SCAN = "qr_scan"
     const val STATS = "stats"
     const val PROFILE = "profile"
     const val LEGAL = "legal/{type}"
@@ -153,6 +159,10 @@ internal object Routes {
     fun player(animeId: String, episodeId: String, number: String, thumb: String = "", shared: String? = null) =
         "player/${Uri.encode(animeId)}/${Uri.encode(episodeId)}?number=${Uri.encode(number)}" +
             "&thumb=${Uri.encode(thumb)}&shared=${Uri.encode(shared.orEmpty())}"
+
+    /** The anime trailer plays on its own page, like any other stream. */
+    fun trailer(url: String, title: String, thumb: String = "") =
+        "trailer?url=${Uri.encode(url)}&title=${Uri.encode(title)}&thumb=${Uri.encode(thumb)}"
 }
 
 private enum class Tab(val route: String, @StringRes val label: Int, val icon: ImageVector, val selectedIcon: ImageVector) {
@@ -250,6 +260,7 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
             is LaunchTarget.Manga -> nav.navigate(Routes.mangaDetail(target.id))
             LaunchTarget.Search -> openExplore(null, true)
             LaunchTarget.Schedule -> nav.navigateTab(Routes.SCHEDULE)
+            LaunchTarget.Stats -> nav.navigate(Routes.STATS)
             is LaunchTarget.Resume -> resumeRoute(container.libraryRepository.historyEntry(target.episodeId))?.let { nav.navigate(it) }
             is LaunchTarget.Episode -> nav.navigate(Routes.player(target.animeId, target.episodeId, target.number))
             is LaunchTarget.MangaChapter -> nav.navigate(Routes.mangaReader(target.mangaId, target.chapterId))
@@ -419,6 +430,8 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
                                     onStats = { nav.navigate(Routes.STATS) },
                                     onSettings = { nav.navigate(Routes.SETTINGS) },
                                     onMangaClick = openManga,
+                                    onQrSend = { nav.navigate(Routes.QR_EXPORT) },
+                                    onQrReceive = { nav.navigate(Routes.QR_SCAN) },
                                 )
                             }
                         }
@@ -435,6 +448,9 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
                                     entryKey = entry.id,
                                     onBack = { nav.popBackStack() },
                                     onPlay = { anime, ep, shared, thumb -> play(anime.id, ep, shared, thumb) },
+                                    onPlayTrailer = { url, title, thumb ->
+                                        nav.navigate(Routes.trailer(url, title, thumb))
+                                    },
                                     onAnimeClick = openAnime,
                                     onGenre = { g -> openExplore(g, false) },
                                     onOpenManga = openManga,
@@ -462,6 +478,21 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
                                 )
                             }
                         }
+                        composable(
+                            Routes.TRAILER,
+                            arguments = listOf(
+                                navArgument("url") { type = NavType.StringType },
+                                navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                                navArgument("thumb") { type = NavType.StringType; defaultValue = "" },
+                            ),
+                        ) { entry ->
+                            TrailerPlayerRoute(
+                                url = entry.arguments?.getString("url").orEmpty(),
+                                title = entry.arguments?.getString("title").orEmpty(),
+                                thumbnail = entry.arguments?.getString("thumb").orEmpty(),
+                                onBack = { nav.popBackStack() },
+                            )
+                        }
                         composable(Routes.STATS) { Scoped { StatsRoute(onBack = { nav.popBackStack() }, onExplore = { nav.navigateTab(Routes.explore()) }) } }
                         composable(Routes.SETTINGS) {
                             Scoped {
@@ -469,9 +500,13 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
                                     onBack = { nav.popBackStack() },
                                     onOpenLegal = { type -> nav.navigate(Routes.legal(type)) },
                                     onOpenProfile = { nav.navigate(Routes.PROFILE) },
+                                    onQrSend = { nav.navigate(Routes.QR_EXPORT) },
+                                    onQrReceive = { nav.navigate(Routes.QR_SCAN) },
                                 )
                             }
                         }
+                        composable(Routes.QR_EXPORT) { Scoped { QrExportRoute(onBack = { nav.popBackStack() }) } }
+                        composable(Routes.QR_SCAN) { Scoped { QrScanRoute(onBack = { nav.popBackStack() }) } }
                         composable(Routes.PROFILE) { Scoped { ProfileRoute(onBack = { nav.popBackStack() }) } }
                         composable(
                             Routes.LEGAL,

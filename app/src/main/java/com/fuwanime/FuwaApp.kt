@@ -3,6 +3,7 @@ package com.fuwanime
 import com.fuwanime.data.manga.KomikuSource
 import com.fuwanime.data.manga.KakaMangaSource
 import com.fuwanime.data.manga.MangaParkSource
+import com.fuwanime.data.manga.RawkumaSource
 import com.fuwanime.data.manga.ShinigamiApi
 import com.fuwanime.data.manga.ShinigamiSource
 import com.fuwanime.data.manga.WebtoonSource
@@ -24,13 +25,15 @@ import okio.Path.Companion.toOkioPath
 import com.fuwanime.data.AnimeRepository
 import com.fuwanime.data.DownloadRepository
 import com.fuwanime.data.LibraryRepository
+import com.fuwanime.data.CollectionListRepository
 import com.fuwanime.data.ProfileRepository
 import com.fuwanime.data.manga.MangaLibrary
 import com.fuwanime.data.local.FuwaDatabase
 import com.fuwanime.data.local.SettingsStore
 import com.fuwanime.data.manga.MangaDownloadRepository
 import com.fuwanime.data.manga.MangaRepository
-import com.fuwanime.data.manga.IsMangaChapterTranslator
+import com.fuwanime.data.manga.MangaChapterTranslator
+import com.fuwanime.data.manga.MangaTranslateV2ChapterTranslator
 import com.fuwanime.data.meta.AniListApi
 import com.fuwanime.data.meta.AniSkipApi
 import com.fuwanime.data.meta.AnimeLinkRepository
@@ -74,6 +77,7 @@ class AppContainer(private val app: Application) {
     private val database = FuwaDatabase.create(app)
     val settingsStore = SettingsStore(app)
     val libraryRepository = LibraryRepository(database)
+    val collectionListRepository = CollectionListRepository(database)
     val profileRepository = ProfileRepository(database)
     val mangaLibrary = MangaLibrary(database)
     val animeRepository = AnimeRepository(
@@ -172,6 +176,7 @@ class AppContainer(private val app: Application) {
             webtoon = WebtoonSource(mangaHttpClient),
             kakaManga = KakaMangaSource(mangaHttpClient),
             mangaPark = MangaParkSource(mangaHttpClient),
+            rawkuma = RawkumaSource(mangaHttpClient, mature = { settingsStore.matureContent.first() }),
             mature = { settingsStore.matureContent.first() },
         )
     }
@@ -181,8 +186,10 @@ class AppContainer(private val app: Application) {
     /** Downloaded manga chapters (app-private files), fetched one at a time by MangaDownloadWorker. */
     val mangaDownloads by lazy { MangaDownloadRepository(app, mangaDownloadDao, settingsStore) }
 
-    /** IsManga server-side EN→ID translation for chapter pages. */
-    val mangaTranslator by lazy { IsMangaChapterTranslator(app, videoHttpClient) }
+    /** Manga chapter translator: MangaTranslate only (no fallback source). */
+    val mangaTranslator: MangaChapterTranslator by lazy {
+        MangaTranslateV2ChapterTranslator(app, videoHttpClient)
+    }
 
     /** Daily backup file in a folder the user picked; survives an uninstall. */
     val backupRepository by lazy { BackupRepository(app, libraryRepository, settingsStore) }

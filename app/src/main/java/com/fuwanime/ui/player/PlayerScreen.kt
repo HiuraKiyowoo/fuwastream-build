@@ -29,6 +29,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -60,8 +62,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -90,6 +96,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -123,10 +130,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.fuwanime.ui.theme.AnimeTheme
+import com.fuwanime.ui.theme.rememberAnimeSeed
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -182,6 +194,7 @@ import com.fuwanime.data.Episode
 import com.fuwanime.data.OpMark
 import com.fuwanime.data.StreamSource
 import com.fuwanime.data.local.AppSettings
+import com.fuwanime.data.local.PlaybackBookmarkEntity
 import com.fuwanime.data.local.VideoResize
 import com.fuwanime.ui.components.NetImage
 import com.fuwanime.util.formatDuration
@@ -189,6 +202,7 @@ import com.fuwanime.util.fuwaViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private const val TAG = "FuwaPlayer"
 
@@ -296,12 +310,22 @@ fun PlayerRoute(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val opMark by vm.opMark.collectAsStateWithLifecycle()
     val segmentsState by vm.segments.collectAsStateWithLifecycle()
+    val bookmarks by vm.bookmarks.collectAsStateWithLifecycle()
+    val bookmarkHintShown by vm.bookmarkHintShown.collectAsStateWithLifecycle()
+    /** Position the bookmark dialog is saving; null keeps it closed. */
+    var bookmarkDialogAt by remember { mutableStateOf<Long?>(null) }
+    /** One-line discoverability hint, shown until the first bookmark (or tap) dismisses it. */
+    var bookmarkHintVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(bookmarkHintShown) { if (!bookmarkHintShown) bookmarkHintVisible = true }
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val view = LocalView.current
     val pip = LocalPipController.current
     val inPip = pip?.isInPip?.value == true
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val windowWidthDp = LocalConfiguration.current.screenWidthDp
+    val windowHeightDp = LocalConfiguration.current.screenHeightDp
+    val tablet = isTabletWindow(windowWidthDp, windowHeightDp)
 
     val holder = remember(context) { (context.applicationContext as FuwaApp).container.playbackHolder }
     val mini = remember(context) { (context.applicationContext as FuwaApp).container.miniPlayer }
@@ -311,11 +335,28 @@ fun PlayerRoute(
     // The nav-arg thumbnail, which is what flew in; the stream may report a different URL for the same image.
     val initialThumbnail = remember { state.episode.thumbnail }
     val playback = remember { PlaybackState() }
+    val openBookmarkDialog: () -> Unit = {
+        bookmarkDialogAt = player.effectivePosition(playback)
+        if (bookmarkHintVisible) {
+            bookmarkHintVisible = false
+            vm.dismissBookmarkHint()
+        }
+    }
+    val dismissBookmarkHint: () -> Unit = {
+        bookmarkHintVisible = false
+        vm.dismissBookmarkHint()
+    }
+    val seekToBookmark: (Long) -> Unit = { pos ->
+        player.seekSafely(pos, playback)
+        player.play()
+    }
     var speed by remember { mutableFloatStateOf(1f) }
     var sleep by remember { mutableStateOf(SleepOption.OFF) }
     var sleepAtMs by remember { mutableStateOf<Long?>(null) }
     /** Set when a timed sleep fired; blocks autoplay until the user presses play again. */
     var sleepExpired by remember { mutableStateOf(false) }
+    /** Minutes picked on the custom sleep slider; only read while [sleep] is CUSTOM. */
+    var customMinutes by remember { mutableIntStateOf(CUSTOM_SLEEP_DEFAULT_MINUTES) }
     /** Episode whose opening was auto-skipped or re-marked; survives rotation and PiP unlike VideoSurface state. */
     var autoSkipHandledFor by remember { mutableStateOf<String?>(null) }
 
@@ -492,7 +533,7 @@ fun PlayerRoute(
     /** The user's fullscreen choice since the last rotation; null follows the orientation. */
     var manualFullscreen by rememberSaveable { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(landscape) { manualFullscreen = null }
-    val fullscreen = isFullscreen(landscape, manualFullscreen, inPip)
+    val fullscreen = isFullscreen(landscape, manualFullscreen, inPip, twoPaneCapable = tablet)
     DisposableEffect(fullscreen) {
         val window = activity?.window
         if (window != null) {
@@ -516,7 +557,7 @@ fun PlayerRoute(
     fun setFullscreen(enable: Boolean) {
         manualFullscreen = enable
         activity?.requestedOrientation =
-            if (enable) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (enable) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else exitFullscreenRequestedOrientation(tablet)
     }
     BackHandler(enabled = fullscreen) { setFullscreen(false) }
 
@@ -535,6 +576,7 @@ fun PlayerRoute(
             opMark = opMark,
             segments = segmentsFor(segmentsState, state.episode.id),
             sleep = sleep,
+            sleepAtMs = sleepAtMs,
             sleepExpired = sleepExpired,
             // Only the episode that was tapped has a thumbnail to fly in; later episodes just fade.
             thumbnailKey = sharedKey?.takeIf { state.episode.id == initialEpisodeId },
@@ -554,6 +596,9 @@ fun PlayerRoute(
             onNext = vm::playNext,
             onPrevious = vm::playPrevious,
             onOpenAnime = onOpenAnime,
+            onBookmark = openBookmarkDialog,
+            bookmarkHint = bookmarkHintVisible,
+            onDismissBookmarkHint = dismissBookmarkHint,
             onRetry = {
                 if (state.error != null) vm.retry()
                 else {
@@ -566,11 +611,33 @@ fun PlayerRoute(
         )
     }
 
+    val animeSeed by rememberAnimeSeed(state.anime?.let { it.cover.ifBlank { it.poster } })
+    AnimeTheme(animeSeed) {
     Box(Modifier.fillMaxSize()) {
-        if (fullscreen || inPip) {
-            videoArea(Modifier.fillMaxSize().background(Color.Black))
-        } else {
-            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // Two-pane on landscape tablets at expanded width: video left, episode/info panel right.
+        val twoPane = useTwoPanePlayer(windowWidthDp, windowHeightDp) && !fullscreen && !inPip
+        when {
+            fullscreen || inPip -> videoArea(Modifier.fillMaxSize().background(Color.Black))
+            twoPane -> Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                Box(Modifier.weight(1.6f).fillMaxHeight().background(Color.Black).statusBarsPadding()) {
+                    videoArea(Modifier.fillMaxSize())
+                }
+                EpisodeInfo(
+                    state = state,
+                    download = download,
+                    onSelectSource = { vm.selectSource(it, player.currentPosition) },
+                    onPlay = vm::play,
+                    onNext = vm::playNext,
+                    onPrevious = vm::playPrevious,
+                    onDownload = { source -> gate { vm.downloadCurrent(source) } },
+                    onDeleteDownload = vm::deleteDownload,
+                    bookmarks = bookmarks,
+                    onSeekBookmark = seekToBookmark,
+                    onDeleteBookmark = vm::deleteBookmark,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            else -> Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 Box(Modifier.background(Color.Black).statusBarsPadding()) {
                     videoArea(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                 }
@@ -583,6 +650,9 @@ fun PlayerRoute(
                     onPrevious = vm::playPrevious,
                     onDownload = { source -> gate { vm.downloadCurrent(source) } },
                     onDeleteDownload = vm::deleteDownload,
+                    bookmarks = bookmarks,
+                    onSeekBookmark = seekToBookmark,
+                    onDeleteBookmark = vm::deleteBookmark,
                 )
             }
         }
@@ -627,6 +697,7 @@ fun PlayerRoute(
             positionMs = playback.position,
             opMark = opMark,
             sleep = sleep,
+            customMinutes = customMinutes,
             onDismiss = { showSettings = false },
             onSource = {
                 vm.selectSource(it, player.currentPosition)
@@ -648,9 +719,55 @@ fun PlayerRoute(
             onClearOpMark = vm::clearOpMark,
             onSleep = { option ->
                 sleep = option
-                sleepAtMs = sleepDeadline(option, System.currentTimeMillis())
+                sleepAtMs = sleepDeadline(option, System.currentTimeMillis(), customMinutes)
             },
+            onCustomMinutes = { minutes ->
+                customMinutes = minutes
+                // Re-arm from now so dragging the slider while CUSTOM is active restarts the countdown.
+                if (sleep == SleepOption.CUSTOM) sleepAtMs = sleepDeadline(SleepOption.CUSTOM, System.currentTimeMillis(), minutes)
+            },
+            bookmarks = bookmarks,
+            onAddBookmark = {
+                showSettings = false
+                openBookmarkDialog()
+            },
+            onSeekBookmark = { pos ->
+                showSettings = false
+                seekToBookmark(pos)
+            },
+            onDeleteBookmark = vm::deleteBookmark,
         )
+    }
+
+    // "Momen menarik": save the current second with an optional label; the timestamp is prefilled.
+    bookmarkDialogAt?.let { pos ->
+        var label by remember(pos) { mutableStateOf(res.getString(R.string.watch_bookmark_default_label, formatDuration(pos))) }
+        AlertDialog(
+            onDismissRequest = { bookmarkDialogAt = null },
+            icon = { Icon(Icons.Rounded.BookmarkAdd, null) },
+            title = { Text(stringResource(R.string.watch_bookmark_dialog_title)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.watch_bookmark_dialog_body, formatDuration(pos)))
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = { if (it.length <= 60) label = it },
+                        label = { Text(stringResource(R.string.watch_bookmark_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.saveBookmark(pos, label)
+                    bookmarkDialogAt = null
+                }) { Text(stringResource(R.string.watch_bookmark_save)) }
+            },
+            dismissButton = { TextButton(onClick = { bookmarkDialogAt = null }) { Text(stringResource(R.string.watch_cancel)) } },
+        )
+    }
     }
 }
 
@@ -668,6 +785,7 @@ private fun VideoSurface(
     opMark: OpMark?,
     segments: List<SkipSegment>,
     sleep: SleepOption,
+    sleepAtMs: Long?,
     sleepExpired: Boolean,
     thumbnailKey: String?,
     placeholderUrl: String,
@@ -685,6 +803,10 @@ private fun VideoSurface(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onOpenAnime: (Anime) -> Unit,
+    onBookmark: () -> Unit,
+    /** One-line first-time hint next to the bookmark button; false once dismissed. */
+    bookmarkHint: Boolean,
+    onDismissBookmarkHint: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier,
 ) {
@@ -922,6 +1044,7 @@ private fun VideoSurface(
                 playback = playback,
                 state = state,
                 markers = segments.map { it.startMs to it.endMs } + listOfNotNull(opMark?.takeIf { it.isValid }?.let { it.startMs to it.endMs }),
+                sleepAtMs = sleepAtMs,
                 fullscreen = fullscreen,
                 pipSupported = pipSupported,
                 onLock = {
@@ -935,8 +1058,36 @@ private fun VideoSurface(
                 onEnterPip = onEnterPip,
                 onNext = onNext,
                 onPrevious = onPrevious,
+                onBookmark = onBookmark,
                 onInteract = ::scheduleHide,
             )
+        }
+
+        // First-time hint: one line under the top bar naming what the bookmark button does.
+        LaunchedEffect(bookmarkHint, controlsVisible) {
+            if (bookmarkHint && controlsVisible) {
+                delay(6_000)
+                onDismissBookmarkHint()
+            }
+        }
+        if (bookmarkHint && controlsVisible && !locked && !state.loading) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.7f),
+                contentColor = Color.White,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = if (fullscreen) 76.dp else 60.dp, start = 16.dp, end = 16.dp),
+            ) {
+                Row(
+                    Modifier.clickable(onClick = onDismissBookmarkHint).padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.BookmarkAdd, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.watch_bookmark_hint), style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
 
         val skip = if (!state.loading && playback.error == null && !playback.ended) {
@@ -1047,6 +1198,8 @@ private fun Controls(
     state: PlayerUiState,
     /** Skippable ranges (AniSkip segments, the user's OP mark) drawn on the seekbar. */
     markers: List<Pair<Long, Long>>,
+    /** Wall-clock sleep deadline; the top bar counts it down while armed. */
+    sleepAtMs: Long?,
     fullscreen: Boolean,
     pipSupported: Boolean,
     onLock: () -> Unit,
@@ -1056,9 +1209,20 @@ private fun Controls(
     onEnterPip: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    onBookmark: () -> Unit,
     onInteract: () -> Unit,
 ) {
     var scrubbing by remember { mutableStateOf<Float?>(null) }
+    // The sleep chip ticks once a second while a deadline is armed; the wall clock keeps running across pauses.
+    var sleepNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(sleepAtMs) {
+        if (sleepAtMs == null) return@LaunchedEffect
+        while (true) {
+            sleepNowMs = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    val sleepRemaining = sleepRemainingMs(sleepAtMs, sleepNowMs)
     Box(
         Modifier
             .fillMaxSize()
@@ -1092,12 +1256,31 @@ private fun Controls(
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
+            sleepRemaining?.let { remaining ->
+                val remainingText = formatDuration(remaining)
+                val countdownCd = stringResource(R.string.watch_sleep_countdown_cd, remainingText)
+                Surface(
+                    color = Color.White.copy(alpha = 0.15f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.padding(end = 4.dp),
+                ) {
+                    Row(
+                        Modifier.semantics { contentDescription = countdownCd }.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Bedtime, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(remainingText, color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
             if (fullscreen) {
                 IconWithTooltip(stringResource(R.string.watch_lock_screen), Icons.Rounded.Lock, onLock, tint = Color.White)
             }
             if (pipSupported) {
                 IconWithTooltip("Picture-in-Picture", Icons.Rounded.PictureInPictureAlt, onEnterPip, tint = Color.White)
             }
+            IconWithTooltip(stringResource(R.string.watch_bookmark_add), Icons.Rounded.BookmarkAdd, { onBookmark(); onInteract() }, tint = Color.White)
             IconWithTooltip(stringResource(R.string.watch_video_settings), Icons.Rounded.Settings, { onOpenSettings(); onInteract() }, tint = Color.White)
         }
 
@@ -1140,8 +1323,11 @@ private fun Controls(
         ) {
             val durationKnown = playback.duration > 0
             val duration = playback.duration.coerceAtLeast(1)
+            val shown = scrubbing?.let { (it * duration).toLong() } ?: playback.position
+            // TalkBack: without this the slider only reads a percentage; announce the real time instead.
+            val seekLabel = stringResource(R.string.watch_seek_slider_cd)
+            val seekState = seekProgressDescription(LocalContext.current.resources, shown, playback.duration)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val shown = scrubbing?.let { (it * duration).toLong() } ?: playback.position
                 Text(
                     "${formatDuration(shown)} / ${formatDuration(playback.duration)}",
                     color = Color.White,
@@ -1189,7 +1375,13 @@ private fun Controls(
                         activeTrackColor = MaterialTheme.colorScheme.primary,
                         inactiveTrackColor = Color.Transparent,
                     ),
-                    modifier = Modifier.fillMaxWidth().height(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .semantics {
+                            contentDescription = seekLabel
+                            stateDescription = seekState
+                        },
                 )
             }
         }
@@ -1358,10 +1550,14 @@ private fun EpisodeInfo(
     onPrevious: () -> Unit,
     onDownload: (StreamSource) -> Unit,
     onDeleteDownload: () -> Unit,
+    bookmarks: List<PlaybackBookmarkEntity>,
+    onSeekBookmark: (Long) -> Unit,
+    onDeleteBookmark: (Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     LazyColumn(
         contentPadding = PaddingValues(bottom = 24.dp),
-        modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars),
+        modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars),
     ) {
         item {
             Column(Modifier.padding(20.dp)) {
@@ -1407,6 +1603,14 @@ private fun EpisodeInfo(
                 Spacer(Modifier.height(12.dp))
                 DownloadRow(state, download, onDownload, onDeleteDownload)
             }
+        }
+        item {
+            BookmarkSection(
+                bookmarks = bookmarks,
+                onSeek = onSeekBookmark,
+                onDelete = onDeleteBookmark,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+            )
         }
         if (state.sources.size > 1) {
             item {
@@ -1486,6 +1690,7 @@ private fun PlayerSettingsSheet(
     positionMs: Long,
     opMark: OpMark?,
     sleep: SleepOption,
+    customMinutes: Int,
     onDismiss: () -> Unit,
     onSource: (StreamSource) -> Unit,
     onSpeed: (Float) -> Unit,
@@ -1494,6 +1699,11 @@ private fun PlayerSettingsSheet(
     onMarkOpEnd: () -> Unit,
     onClearOpMark: () -> Unit,
     onSleep: (SleepOption) -> Unit,
+    onCustomMinutes: (Int) -> Unit,
+    bookmarks: List<PlaybackBookmarkEntity>,
+    onAddBookmark: () -> Unit,
+    onSeekBookmark: (Long) -> Unit,
+    onDeleteBookmark: (Long) -> Unit,
     /** Null for a downloaded episode: its file can't be handed to another app. */
     onOpenExternal: (() -> Unit)?,
 ) {
@@ -1561,7 +1771,26 @@ private fun PlayerSettingsSheet(
                 SheetTitle(stringResource(R.string.watch_sleep_timer))
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SleepOption.entries) { option ->
-                        FilterChip(selected = option == sleep, onClick = { onSleep(option) }, label = { Text(option.minutes?.let { pluralStringResource(R.plurals.watch_sleep_minutes, it, it) } ?: stringResource(option.label)) })
+                        // The custom chip shows its picked minutes once selected, so the row reads as the actual duration.
+                        val minutes = if (option == SleepOption.CUSTOM && option == sleep) customMinutes else option.minutes
+                        FilterChip(selected = option == sleep, onClick = { onSleep(option) }, label = { Text(minutes?.let { pluralStringResource(R.plurals.watch_sleep_minutes, it, it) } ?: stringResource(option.label)) })
+                    }
+                }
+                if (sleep == SleepOption.CUSTOM) {
+                    val sliderCd = stringResource(R.string.watch_sleep_custom_slider_cd)
+                    val sliderState = pluralStringResource(R.plurals.watch_sleep_minutes, customMinutes, customMinutes)
+                    Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Slider(
+                            value = customMinutes.toFloat(),
+                            onValueChange = { onCustomMinutes(snapCustomMinutes(it.roundToInt())) },
+                            valueRange = CUSTOM_SLEEP_MIN_MINUTES.toFloat()..CUSTOM_SLEEP_MAX_MINUTES.toFloat(),
+                            steps = (CUSTOM_SLEEP_MAX_MINUTES - CUSTOM_SLEEP_MIN_MINUTES) / CUSTOM_SLEEP_STEP_MINUTES - 1,
+                            modifier = Modifier.weight(1f).semantics {
+                                contentDescription = sliderCd
+                                stateDescription = sliderState
+                            },
+                        )
+                        Text(sliderState, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 12.dp))
                     }
                 }
             }
@@ -1586,6 +1815,37 @@ private fun PlayerSettingsSheet(
                 }
                 if (opMark != null) {
                     TextButton(onClick = onClearOpMark, modifier = Modifier.padding(horizontal = 12.dp)) { Text(stringResource(R.string.watch_op_clear)) }
+                }
+            }
+            item {
+                SheetTitle(stringResource(R.string.watch_bookmark_section))
+                Text(
+                    stringResource(R.string.watch_bookmark_sheet_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+                Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    OutlinedButton(onClick = onAddBookmark) {
+                        Icon(Icons.Rounded.BookmarkAdd, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.watch_bookmark_at, formatDuration(positionMs)))
+                    }
+                }
+                bookmarks.forEach { b ->
+                    val time = formatDuration(b.positionMs)
+                    ListItem(
+                        headlineContent = { Text(b.label.ifBlank { stringResource(R.string.watch_bookmark_default_label, time) }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(time) },
+                        leadingContent = { Icon(Icons.Rounded.Bookmark, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = {
+                            IconButton(onClick = { onDeleteBookmark(b.id) }) {
+                                Icon(Icons.Rounded.Delete, stringResource(R.string.watch_bookmark_delete_cd), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { onSeekBookmark(b.positionMs) },
+                    )
                 }
             }
         }
@@ -1688,5 +1948,80 @@ private fun DownloadRow(
             confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text(stringResource(R.string.watch_delete)) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.watch_cancel)) } },
         )
+    }
+}
+
+/** Saved "momen menarik" of the current episode: tap to jump back, long-press (or the bin) to delete. */
+@Composable
+private fun BookmarkSection(
+    bookmarks: List<PlaybackBookmarkEntity>,
+    onSeek: (Long) -> Unit,
+    onDelete: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var confirmDelete by remember { mutableStateOf<PlaybackBookmarkEntity?>(null) }
+    Column(modifier) {
+        Text(
+            if (bookmarks.isEmpty()) stringResource(R.string.watch_bookmark_section)
+            else stringResource(R.string.watch_bookmark_section_count, bookmarks.size),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Spacer(Modifier.height(8.dp))
+        if (bookmarks.isEmpty()) {
+            Text(
+                stringResource(R.string.watch_bookmark_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                bookmarks.forEach { b ->
+                    BookmarkRow(b, onSeek = { onSeek(b.positionMs) }, onDelete = { confirmDelete = b })
+                }
+            }
+        }
+    }
+    confirmDelete?.let { b ->
+        val label = b.label.ifBlank { stringResource(R.string.watch_bookmark_default_label, formatDuration(b.positionMs)) }
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text(stringResource(R.string.watch_bookmark_delete_title)) },
+            text = { Text(stringResource(R.string.watch_bookmark_delete_msg, label)) },
+            confirmButton = {
+                TextButton(onClick = { onDelete(b.id); confirmDelete = null }) { Text(stringResource(R.string.watch_delete)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.watch_cancel)) } },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BookmarkRow(bookmark: PlaybackBookmarkEntity, onSeek: () -> Unit, onDelete: () -> Unit) {
+    val time = formatDuration(bookmark.positionMs)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onSeek, onLongClick = onDelete),
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Bookmark, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    bookmark.label.ifBlank { stringResource(R.string.watch_bookmark_default_label, time) },
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Rounded.Delete, stringResource(R.string.watch_bookmark_delete_cd), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+        }
     }
 }

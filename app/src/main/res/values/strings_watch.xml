@@ -97,6 +97,7 @@
     <string name="watch_cast_main">Utama</string>
     <string name="watch_cast_supporting">Pendukung</string>
     <string name="watch_trailer">Tonton Trailer</string>
+    <string name="trailer_embed_error">Trailer tidak bisa diputar di sini. Coba buka langsung di YouTube.</string>
     <string name="watch_read_manga">Baca versi manga</string>
     <string name="watch_manga_not_found">Versi manga belum tersedia di Kahoon</string>
     <string name="watch_open_external">Buka di player lain</string>
@@ -110,6 +111,9 @@
     <string name="watch_sleep_timer">Timer tidur</string>
     <string name="watch_sleep_off">Mati</string>
     <string name="watch_sleep_end">Akhir episode</string>
+    <string name="watch_sleep_custom">Kustom</string>
+    <string name="watch_sleep_custom_slider_cd">Penggeser durasi timer tidur</string>
+    <string name="watch_sleep_countdown_cd">Timer tidur: %1$s tersisa</string>
     <string name="watch_opening">Opening (OP)</string>
     <string name="watch_op_marked">Tertanda %1$s – %2$s untuk semua episode anime ini.</string>
     <string name="watch_op_hint">Tandai awal dan akhir OP sekali, tombol Lewati OP muncul di episode lain.</string>
@@ -149,4 +153,23 @@
         <item quantity="other">%1$d menit</item>
     </plurals>
     <string name="watch_mini_episode">Episode %1$s</string>
+    <string name="watch_seek_slider_cd">Penggeser waktu pemutaran</string>
+    <string name="watch_seek_position">%1$s dari %2$s</string>
+    <string name="watch_bookmark_add">Tandai momen</string>
+    <string name="watch_bookmark_hint">Tandai momen untuk kembali ke detik ini</string>
+    <string name="watch_bookmark_dialog_title">Tandai momen menarik</string>
+    <string name="watch_bookmark_dialog_body">Posisi %1$s disimpan supaya kamu bisa kembali ke detik ini kapan saja.</string>
+    <string name="watch_bookmark_label">Label (opsional)</string>
+    <string name="watch_bookmark_default_label">Momen %1$s</string>
+    <string name="watch_bookmark_save">Simpan momen</string>
+    <string name="watch_bookmark_saved">Momen ditandai di %1$s</string>
+    <string name="watch_bookmark_section">Momen menarik</string>
+    <string name="watch_bookmark_section_count">Momen menarik (%1$d)</string>
+    <string name="watch_bookmark_empty">Belum ada momen. Ketuk ikon bookmark di player untuk menandai detik favoritmu.</string>
+    <string name="watch_bookmark_sheet_hint">Simpan detik favoritmu, lalu ketuk momennya untuk kembali ke sana.</string>
+    <string name="watch_bookmark_at">Tandai di %1$s</string>
+    <string name="watch_bookmark_delete_cd">Hapus momen</string>
+    <string name="watch_bookmark_delete_title">Hapus momen?</string>
+    <string name="watch_bookmark_delete_msg">Momen “%1$s” akan dihapus.</string>
+    <string name="watch_bookmark_deleted">Momen dihapus</string>
 </resources>
