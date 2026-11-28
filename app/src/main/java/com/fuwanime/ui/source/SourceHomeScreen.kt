@@ -350,7 +350,7 @@ fun SourceHomeScreen(
                     }
                 }
                 // Bar atas menumpuk di atas daftar; HeroPager sudah punya jarak untuk status bar + bar ini.
-                HomeTopBar(solid = false, syncing = false, onSearch = onSearch, onSettings = onSettings)
+                HomeTopBar(solid = true, syncing = false, onSearch = onSearch, onSettings = onSettings)
                 }
             }
         }
@@ -762,8 +762,15 @@ private fun metaBaris(d: SourceDetail): String {
     return bagian.filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-private fun SourceItem.asAnime() =
-    Anime(id = id.ifBlank { slug }, title = title, poster = poster)
+private fun SourceItem.asAnime() = Anime(
+    id = id.ifBlank { slug },
+    title = title,
+    poster = poster,
+    // Dipakai HeroPager untuk baris meta kecil (tipe · tahun), sama seperti hero Anime.
+    type = tags.firstOrNull { it.length <= 4 } ?: "",
+    status = tags.firstOrNull { it.equals("Ongoing", true) || it.equals("Completed", true) } ?: "",
+    views = views,
+)
 
 /** Pemutar: pengalaman sama dengan Anime (judul + kembali di atas, kontrol bawaan player). */
 @Composable

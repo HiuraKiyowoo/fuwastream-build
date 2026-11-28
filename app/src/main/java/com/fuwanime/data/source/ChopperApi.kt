@@ -69,12 +69,13 @@ class ChopperApi(
                 items.clear(); items.addAll(unik)
                 if (items.isEmpty()) continue
                 val id = s.optString("id")
-                if (hero.isEmpty() && (kunciHero.isEmpty() || judul.lowercase().contains(kunciHero))) {
-                    // Section populer dipakai sebagai hero, tidak diulang di daftar.
-                    if (id == "popular" || (kunciHero.isNotEmpty() && judul.lowercase().contains(kunciHero))) {
-                        heroDariSection = items
-                        continue
-                    }
+                // Hero dicocokkan lewat id section ("popular") atau judul yang memuat kata kuncinya.
+                val cocokHero = id.equals(pack.heroSection, true) ||
+                    id == "popular" ||
+                    (kunciHero.isNotEmpty() && judul.lowercase().contains(kunciHero))
+                if (hero.isEmpty() && cocokHero) {
+                    heroDariSection = items
+                    continue
                 }
                 sections += SourceSection(judul, items)
             }
