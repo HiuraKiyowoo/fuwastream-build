@@ -8,14 +8,20 @@
     "User-Agent": "Mozilla/5.0 (Linux; Android 14; SM-A536E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
     "Accept-Language": "id-ID,id;q=0.9,en;q=0.8"
   },
+  "homePath": "/",
+  "sectionMarker": "ht-section",
+  "heroMarker": "",
+  "listSource": "index",
   "listPath": "/wp-json/wp/v2/posts?per_page=24&orderby=date&order=desc&page={page}",
   "searchPath": "/wp-json/wp/v2/search?search={query}&per_page=20&subtype=post",
   "detailPath": "/{slug}/",
+  "episodePath": "/{slug}-episode-{n}/",
   "playPath": "/play/v/{vid}/?q=1080",
   "vidRegex": "/play/v/([a-z0-9]+)",
   "episodeRegex": "-episode-(\\d+(?:\\.\\d+)?)",
-  "streamRegex": "https?://[^\"'\\s<>]+?\\.m3u8\\?[^\"'\\s<>]*",
+  "streamRegex": "https?://[^\"'\\s<>]+?\\.m3u8[^\"'\\s<>]*",
   "streamReferer": "/",
-  "posterIndexPath": "/",
-  "listSource": "index"
+  "itemLabel": "Episode",
+  "singleLabel": "Tonton",
+  "player": "exo"
 }

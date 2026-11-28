@@ -5,13 +5,8 @@ import com.squareup.moshi.JsonClass
 /**
  * Paket sumber deklaratif: bentuk situs dijelaskan sebagai data, bukan kode.
  *
- * Semua jalur memakai placeholder:
- *  - `{page}`  nomor halaman
- *  - `{query}` kata pencarian (sudah di-encode)
- *  - `{slug}`  slug judul/episode
- *  - `{vid}`   id video dari halaman player
- *
- * Kalau situs berubah, cukup ubah JSON-nya (lokal di assets, atau dari repo GitHub) tanpa build ulang.
+ * Placeholder yang dikenal: `{page}`, `{query}`, `{slug}`, `{n}`, `{vid}`.
+ * Kalau situs berubah, cukup ubah JSON-nya (assets, atau nanti dari repo GitHub) tanpa build ulang.
  */
 @JsonClass(generateAdapter = true)
 data class SourcePack(
@@ -22,44 +17,84 @@ data class SourcePack(
     val base: String = "",
     /** Header yang selalu ikut (UA, Accept, Accept-Language). */
     val headers: Map<String, String> = emptyMap(),
-    /** Jalur daftar terbaru; balasan harus JSON array (WordPress REST) atau HTML berisi tautan. */
+
+    /** Halaman beranda: sumber section (dan hero kalau ada). */
+    val homePath: String = "/",
+    /** Kelas penanda section di beranda; "" = beranda tidak dipecah section. */
+    val sectionMarker: String = "",
+    /** Kelas penanda slide hero/carousel; "" = tidak ada hero. */
+    val heroMarker: String = "",
+
+    /** Jalur daftar cadangan (dipakai kalau [listSource] = "rest"). */
     val listPath: String = "/wp-json/wp/v2/posts?per_page=24&orderby=date&order=desc&page={page}",
     val searchPath: String = "/wp-json/wp/v2/search?search={query}&per_page=20&subtype=post",
-    /** Halaman detail: dipakai untuk poster/judul/daftar episode. */
+    /** "index" = daftar diambil dari kartu beranda, "rest" = dari API. */
+    val listSource: String = "index",
+
+    /** Halaman seri: poster, sinopsis, jumlah episode. */
     val detailPath: String = "/{slug}/",
-    /** Jalur player; `{vid}` diambil dari [vidRegex] pada halaman detail. */
+    /** Pola halaman episode; `{n}` nomor episode. */
+    val episodePath: String = "/{slug}-episode-{n}/",
+    /** Jalur player; `{vid}` dari [vidRegex]. */
     val playPath: String = "/play/v/{vid}/?q=1080",
     val vidRegex: String = "/play/v/([a-z0-9]+)",
     val episodeRegex: String = "-episode-(\\d+(?:\\.\\d+)?)",
-    val streamRegex: String = "https?://[^\"'\\s<>]+?\\.m3u8\\?[^\"'\\s<>]*",
-    /** "rest" = daftar dari API, "index" = daftar dari kartu beranda (judul + poster sekaligus). */
-    val listSource: String = "rest",
-    /** Halaman yang kartunya memuat poster asli; dipakai untuk indeks slug->poster. */
-    val posterIndexPath: String = "/",
-    /** Referer yang diminta CDN saat memutar (biasanya akar situs). */
+    val streamRegex: String = "https?://[^\"'\\s<>]+?\\.m3u8[^\"'\\s<>]*",
+    /** Referer yang diminta saat memutar. */
     val streamReferer: String = "/",
+
+    /** Label daftar item: "Episode", "Chapter", atau kosong untuk judul tunggal. */
+    val itemLabel: String = "Episode",
+    /** Label tombol putar untuk judul tanpa episode. */
+    val singleLabel: String = "Tonton",
+    /** "exo" = HLS langsung; "web" = iframe situs di WebView (kalau CDN menolak aplikasi). */
+    val player: String = "exo",
 )
 
-/** Hasil satu judul dari daftar. */
+/** Satu judul di daftar/kartu. */
 data class SourceItem(
     val slug: String,
     val title: String,
     val poster: String = "",
-    /** Nomor episode bila entri berasal dari daftar episode HTML. */
     val number: String = "",
 )
 
-/** Hasil halaman detail. */
+/** Satu section beranda (judul + kartu). */
+data class SourceSection(
+    val title: String,
+    val items: List<SourceItem>,
+)
+
+/** Isi beranda: hero opsional + section berurutan. */
+data class SourceHome(
+    val hero: List<SourceItem> = emptyList(),
+    val sections: List<SourceSection> = emptyList(),
+)
+
+/** Chip metadata di layar detail (mis. "Genre" / "Hentai"). */
+data class SourceChip(val label: String, val value: String)
+
+/**
+ * Detail satu judul. Satu bentuk untuk semua kategori; yang berbeda hanya isi
+ * [chips] dan [items] (episode untuk seri, chapter untuk komik, satu tombol untuk judul tunggal).
+ */
 data class SourceDetail(
+    val slug: String,
     val title: String,
     val poster: String,
     val synopsis: String,
-    val vid: String,
-    val episodes: List<SourceEpisode>,
+    val chips: List<SourceChip> = emptyList(),
+    /** "series" | "single" | "comic" */
+    val kind: String = "series",
+    val items: List<SourceEpisode> = emptyList(),
+    val player: String = "exo",
 )
 
 data class SourceEpisode(
     val slug: String,
+    /** Judul baris, mis. "Episode 8" atau "Tonton". */
     val label: String,
-    val number: Float,
+    val number: Float = 0f,
+    /** true = baris ini langsung memutar (judul tunggal). */
+    val direct: Boolean = false,
 )

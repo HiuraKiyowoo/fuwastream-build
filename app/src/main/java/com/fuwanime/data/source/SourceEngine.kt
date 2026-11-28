@@ -3,13 +3,13 @@ package com.fuwanime.data.source
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * Mesin kecil untuk menjalankan [SourcePack] — semua bentuk situs datang dari paket (data),
- * bukan dari kode. Dipakai untuk sumber yang katalognya WordPress dan player-nya memakai
- * URL bertanda tangan (HLS/MP4) yang harus diambil dari halaman player.
+ * Mesin paket sumber: HTTP + parsing regex/JSON, tanpa dependensi parser HTML.
+ * Semua bentuk situs datang dari [SourcePack], jadi sumber baru cukup menambah JSON.
  */
 class SourceEngine(
     private val pack: SourcePack,
@@ -19,6 +19,8 @@ class SourceEngine(
     private val ua = pack.headers["User-Agent"] ?: USER_AGENT
     private val acceptLanguage = pack.headers["Accept-Language"] ?: "id-ID,id;q=0.9,en;q=0.8"
 
+    // ---------------------------------------------------------------- HTTP
+
     private fun abs(path: String): String =
         if (path.startsWith("http")) path else pack.base.trimEnd('/') + "/" + path.trimStart('/')
 
@@ -26,14 +28,18 @@ class SourceEngine(
         val b = Request.Builder().url(abs(path)).header("User-Agent", ua)
         if (playerHeaders) {
             // Resep yang terbukti: tanpa header ini halaman player membalas 403 "Fake Referer terdeteksi".
-            b.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            b.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
             b.header("Accept-Language", acceptLanguage)
-            b.header("sec-ch-ua", "\"Chromium\";v=\"120\", \"Not:A-Brand\";v=\"99\"")
+            b.header("Accept-Encoding", "gzip, deflate")
+            b.header("Cache-Control", "no-cache")
+            b.header("Pragma", "no-cache")
+            b.header("sec-ch-ua", "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"Google Chrome\";v=\"120\"")
             b.header("sec-ch-ua-mobile", "?1")
             b.header("sec-ch-ua-platform", "\"Android\"")
             b.header("Sec-Fetch-Dest", "iframe")
             b.header("Sec-Fetch-Mode", "navigate")
             b.header("Sec-Fetch-Site", "same-origin")
+            b.header("Sec-Fetch-User", "?1")
             b.header("Upgrade-Insecure-Requests", "1")
         }
         referer?.let { b.header("Referer", abs(it)) }
@@ -43,177 +49,251 @@ class SourceEngine(
         }
     }
 
-    /**
-     * Kartu beranda: judul + poster + slug sekaligus. REST situs ini berisi episode
-     * (`...-episode-4`) sedangkan kartu beranda berisi seri, jadi daftar diambil dari sini.
-     */
-    private fun indexCards(): List<SourceItem> {
-        val html = runCatching { get(pack.posterIndexPath) }.getOrNull() ?: return emptyList()
-        val out = LinkedHashMap<String, SourceItem>()
-        val reHref = Regex("href=\"(https?://[^\"]+/[^\"#]*/)\"")
-        val reImg = Regex("<img[^>]*src=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
-        val reJudul = Regex(
-            "<h[23][^>]*class=\"[^\"]*title[^\"]*\"[^>]*>(.*?)</h[23]>",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        )
-        val reAlt = Regex("alt=\"([^\"]+)\"")
-        for (blok in html.split("<article", ignoreCase = true).drop(1)) {
-            // href pertama di kartu adalah ikon svg (#i-eye) -> wajib href absolut.
-            val href = reHref.find(blok)?.groupValues?.get(1) ?: continue
-            val img = reImg.find(blok)?.groupValues?.get(1) ?: continue
+    // ------------------------------------------------------------- beranda
+
+    /** Beranda: hero (kalau ada) + section sesuai urutan situs. */
+    fun home(): SourceHome {
+        val html = decode(get(pack.homePath))
+        val hero = if (pack.heroMarker.isBlank()) emptyList() else heroSlides(html, pack.heroMarker)
+        if (pack.sectionMarker.isBlank()) {
+            return SourceHome(hero, listOf(SourceSection(pack.name, cards(html))))
+        }
+        val sections = ArrayList<SourceSection>()
+        for (blok in html.split("<section", ignoreCase = true).drop(1)) {
+            val kelas = attr(blok, "class")
+            if (!kelas.contains(pack.sectionMarker, ignoreCase = true)) continue
+            val judul = Regex("<h[12][^>]*>(.*?)</h[12]>", OPSI)
+                .find(blok)?.groupValues?.get(1)?.let { decode(stripTags(it)) }.orEmpty()
+            val isi = cards(blok)
+            if (isi.isNotEmpty()) sections += SourceSection(judul.ifBlank { pack.name }, isi)
+        }
+        return SourceHome(hero, sections)
+    }
+
+    /** Slide hero: satu blok per penanda, ambil tautan + gambar + judul. */
+    private fun heroSlides(html: String, penanda: String): List<SourceItem> {
+        val out = ArrayList<SourceItem>()
+        for (blok in html.split(penanda, ignoreCase = true).drop(1).take(12)) {
+            val href = Regex("href=\"(https?://[^\"]+/[^\"#]*/)\"").find(blok)?.groupValues?.get(1) ?: continue
+            val img = Regex("<img[^>]*src=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                .find(blok)?.groupValues?.get(1) ?: continue
             if (img.contains("fav.webp")) continue
             val slug = href.trimEnd('/').substringAfterLast('/')
-            if (slug.isBlank()) continue
-            val judul = (reJudul.find(blok)?.groupValues?.get(1)
-                ?.replace(Regex("<[^>]+>"), "")?.trim()
-                ?: reAlt.find(blok)?.groupValues?.get(1).orEmpty())
-            if (!out.containsKey(slug)) {
-                out[slug] = SourceItem(
-                    slug = slug,
-                    title = decode(judul).ifBlank { slug.replace('-', ' ') },
-                    poster = if (img.startsWith("http")) img else abs(img),
-                )
-            }
-        }
-        return out.values.toList()
-    }
-
-    /** Indeks slug -> poster, untuk melengkapi hasil pencarian. */
-    private fun posterIndex(): Map<String, String> =
-        runCatching { indexCards().associate { it.slug to it.poster } }.getOrDefault(emptyMap())
-
-    /** `judul-episode-4` -> `judul` supaya hasil pencarian tidak berisi episode kembar. */
-    private fun seriesSlug(slug: String): String =
-        slug.replace(Regex("-episode-\\d+$"), "")
-
-    /** Daftar terbaru. "index" = kartu beranda (seri + poster), "rest" = API. */
-    fun list(page: Int = 1): List<SourceItem> {
-        if (pack.listSource == "index") {
-            val kartu = indexCards()
-            if (kartu.isNotEmpty()) return if (page <= 1) kartu else emptyList()
-        }
-        val items = parseItems(get(pack.listPath.replace("{page}", page.toString())))
-        val poster = posterIndex()
-        return items.map {
-            if (it.poster.isBlank()) it.copy(poster = poster[it.slug].orEmpty()) else it
-        }
-    }
-
-    fun search(query: String): List<SourceItem> {
-        val q = URLEncoder.encode(query.trim(), "UTF-8")
-        val poster = posterIndex()
-        return parseItems(get(pack.searchPath.replace("{query}", q)))
-            .map { it.copy(slug = seriesSlug(it.slug)) }
-            .distinctBy { it.slug }
-            .map { if (it.poster.isBlank()) it.copy(poster = poster[it.slug].orEmpty()) else it }
-    }
-
-    private fun parseItems(body: String): List<SourceItem> {
-        val out = ArrayList<SourceItem>()
-        val json = runCatching { JSONArray(body) }.getOrNull()
-        if (json != null) {
-            for (i in 0 until json.length()) {
-                val o = json.optJSONObject(i) ?: continue
-                val slug = o.optString("slug").ifBlank {
-                    o.optString("url").trimEnd('/').substringAfterLast('/')
-                }
-                if (slug.isBlank()) continue
-                val title = o.optJSONObject("title")?.optString("rendered")
-                    ?.replace(Regex("<[^>]+>"), "")?.trim()
-                    ?: o.optString("title").ifBlank { slug.replace('-', ' ') }
-                // Poster gratis dari request yang sama: yoast_head_json.og_image[0].url
-                val poster = o.optJSONObject("yoast_head_json")
-                    ?.optJSONArray("og_image")?.optJSONObject(0)?.optString("url")
-                    ?: o.optString("jetpack_featured_media_url")
-                out += SourceItem(slug = slug, title = title, poster = poster.orEmpty())
-            }
-            return out
-        }
-        // Cadangan: HTML dengan tautan episode/seri (regex, tanpa dependensi parser).
-        for (m in Regex("href=\"([^\"]+)\"").findAll(body)) {
-            val href = m.groupValues[1]
-            val ep = Regex(pack.episodeRegex).find(href) ?: continue
-            val slug = href.trimEnd('/').substringAfterLast('/')
-            if (slug.isBlank()) continue
-            out += SourceItem(
-                slug = slug,
-                title = slug.replace('-', ' ').replaceFirstChar { it.uppercase() },
-                number = ep.groupValues[1],
-            )
+            val judul = Regex("<h[1-3][^>]*>(.*?)</h[1-3]>", OPSI)
+                .find(blok)?.groupValues?.get(1)?.let { decode(stripTags(it)) }.orEmpty()
+            out += SourceItem(slug, judul.ifBlank { slug.replace('-', ' ') }, abs(img))
         }
         return out.distinctBy { it.slug }
     }
 
-    fun detail(slug: String): SourceDetail {
-        val path = pack.detailPath.replace("{slug}", slug)
-        val html = decode(get(path))
-        val title = meta(html, "og:title").ifBlank {
-            Regex("<title>([^<]*)</title>", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1).orEmpty()
-        }.trim()
-        val poster = meta(html, "og:image").takeUnless { it.contains("fav.webp") }
-            ?: runCatching { posterIndex()[slug] }.getOrNull().orEmpty()
-        val synopsis = meta(html, "og:description").ifBlank { meta(html, "description") }
-        val vid = Regex(pack.vidRegex).find(html)?.groupValues?.get(1).orEmpty()
-
-        val eps = LinkedHashMap<String, SourceEpisode>()
-        for (m in Regex("href=\"([^\"]+)\"").findAll(html)) {
-            val href = m.groupValues[1]
-            val ep = Regex(pack.episodeRegex).find(href) ?: continue
-            val s = href.trimEnd('/').substringAfterLast('/')
-            if (s.isBlank()) continue
-            eps[s] = SourceEpisode(
-                slug = s,
-                label = "Episode ${ep.groupValues[1]}",
-                number = ep.groupValues[1].toFloatOrNull() ?: -1f,
-            )
+    /** Kartu `<article>`: slug + poster + judul. Dipakai untuk section mana pun. */
+    private fun cards(blok: String): List<SourceItem> {
+        val out = LinkedHashMap<String, SourceItem>()
+        val reHref = Regex("href=\"(https?://[^\"]+/[^\"#]*/)\"")
+        val reImg = Regex("<img[^>]*src=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+        val reJudul = Regex("<h[23][^>]*>(.*?)</h[23]>", OPSI)
+        for (kartu in blok.split("<article", ignoreCase = true).drop(1)) {
+            // href pertama di kartu adalah ikon svg (#i-eye) -> wajib href absolut.
+            val href = reHref.find(kartu)?.groupValues?.get(1) ?: continue
+            val img = reImg.find(kartu)?.groupValues?.get(1) ?: continue
+            if (img.contains("fav.webp")) continue
+            val slug = href.trimEnd('/').substringAfterLast('/')
+            if (slug.isBlank() || out.containsKey(slug)) continue
+            val judul = reJudul.find(kartu)?.groupValues?.get(1)?.let { decode(stripTags(it)) }
+                ?: Regex("alt=\"([^\"]+)\"").find(kartu)?.groupValues?.get(1).orEmpty()
+            out[slug] = SourceItem(slug, decode(judul).ifBlank { slug.replace('-', ' ') }, abs(img))
         }
+        return out.values.toList()
+    }
+
+    // ------------------------------------------------------ daftar/pencarian
+
+    fun list(page: Int = 1): List<SourceItem> {
+        if (pack.listSource == "index" && page <= 1) {
+            val semua = runCatching { home().sections.flatMap { it.items } }.getOrDefault(emptyList())
+            if (semua.isNotEmpty()) return semua.distinctBy { it.slug }
+        }
+        return restItems(get(pack.listPath.replace("{page}", page.toString())))
+    }
+
+    fun search(query: String): List<SourceItem> {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val hasil = runCatching { restItems(get(pack.searchPath.replace("{query}", q))) }
+            .getOrDefault(emptyList())
+            .map { it.copy(slug = seriesSlug(it.slug)) }
+            .distinctBy { it.slug }
+        if (hasil.isNotEmpty()) return hasil
+        // Situs tanpa REST: cari di kartu beranda lalu saring judul.
+        val kunci = query.trim().lowercase()
+        return runCatching {
+            home().sections.flatMap { it.items }
+                .filter { it.title.lowercase().contains(kunci) }
+                .distinctBy { it.slug }
+        }.getOrDefault(emptyList())
+    }
+
+    /** `judul-episode-4` -> `judul`, supaya hasil pencarian tidak berisi episode kembar. */
+    private fun seriesSlug(slug: String): String = slug.replace(Regex("-episode-\\d+$"), "")
+
+    /** Array JSON REST (judul dari `title.rendered`, slug dari `slug`/`url`). */
+    private fun restItems(body: String): List<SourceItem> {
+        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<SourceItem>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val slug = o.optString("slug").ifBlank { o.optString("url").trimEnd('/').substringAfterLast('/') }
+            if (slug.isBlank()) continue
+            val judul = stripTags(o.optJSONObject("title")?.optString("rendered").orEmpty())
+                .ifBlank { o.optString("title").ifBlank { slug.replace('-', ' ') } }
+            out += SourceItem(slug, decode(judul))
+        }
+        return out
+    }
+
+    // --------------------------------------------------------------- detail
+
+    /**
+     * Detail satu judul. Satu bentuk untuk semua kategori:
+     * chip metadata + daftar item (episode / chapter / satu tombol putar).
+     */
+    fun detail(slug: String): SourceDetail {
+        val html = decode(get(pack.detailPath.replace("{slug}", slug)))
+        val ld = jsonLd(html)
+        val desc = meta(html, "description").ifBlank { meta(html, "og:description") }
+
+        val title = ld?.optString("name").orEmpty().ifBlank { meta(html, "og:title") }
+            .ifBlank { stripTags(judulHalaman(html)) }
+            .ifBlank { slug.replace('-', ' ') }
+
+        val poster = ld?.optString("image").orEmpty()
+            .ifBlank { meta(html, "og:image") }
+            .takeUnless { it.contains("fav.webp") }
+            .orEmpty()
+            .let { if (it.isBlank() || it.startsWith("http")) it else abs(it) }
+
+        val chips = ArrayList<SourceChip>()
+        ld?.optJSONArray("genre")?.let { arr ->
+            for (i in 0 until arr.length()) chips += SourceChip("Genre", arr.optString(i))
+        }
+        Regex("\\b(ongoing|completed|upcoming)\\b", RegexOption.IGNORE_CASE).find(desc)?.let {
+            chips += SourceChip("Status", it.groupValues[1].replaceFirstChar { c -> c.uppercase() })
+        }
+        Regex("(\\d+)\\s*episode", RegexOption.IGNORE_CASE).find(desc)?.let {
+            chips += SourceChip(pack.itemLabel, it.groupValues[1])
+        }
+        ld?.optString("datePublished").orEmpty().take(4).takeIf { it.length == 4 }?.let {
+            chips += SourceChip("Rilis", it)
+        }
+
+        val jumlah = ld?.optInt("numberOfEpisodes", 0)?.takeIf { it > 0 }
+            ?: Regex("(\\d+)\\s*episode", RegexOption.IGNORE_CASE).find(desc)?.groupValues?.get(1)?.toIntOrNull()
+            ?: 0
+
+        val items: List<SourceEpisode> = if (jumlah > 1) {
+            (jumlah downTo 1).map { n ->
+                SourceEpisode("$slug-episode-$n", "${pack.itemLabel} $n", n.toFloat())
+            }
+        } else {
+            listOf(SourceEpisode(slug, pack.singleLabel, 1f, direct = true))
+        }
+
         return SourceDetail(
-            title = title.ifBlank { slug.replace('-', ' ') },
+            slug = slug,
+            title = decode(title),
             poster = poster,
-            synopsis = synopsis,
-            vid = vid,
-            episodes = eps.values.sortedBy { it.number },
+            synopsis = decode(ld?.optString("description").orEmpty().ifBlank { desc }),
+            chips = chips.distinct(),
+            kind = if (jumlah > 1) "series" else "single",
+            items = items,
+            player = pack.player,
         )
     }
 
-    /** Isi atribut meta (property atau name), dua urutan atribut didukung. */
-    private fun meta(html: String, key: String): String {
-        val k = Regex.escape(key)
-        val a = Regex("<meta[^>]+(?:property|name)=\"$k\"[^>]*content=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(html)
-        if (a != null) return a.groupValues[1]
-        val b = Regex("<meta[^>]+content=\"([^\"]*)\"[^>]*(?:property|name)=\"$k\"", RegexOption.IGNORE_CASE).find(html)
-        return b?.groupValues?.get(1).orEmpty()
+    // ---------------------------------------------------------------- putar
+
+    /** URL stream + header untuk pemutar. `null` kalau halaman player tidak memuat stream. */
+    fun streamUrl(episodeSlug: String): Pair<String, Map<String, String>>? {
+        val detailPath = pack.detailPath.replace("{slug}", episodeSlug)
+        val halaman = decode(get(detailPath))
+        val vid = vidDari(halaman) ?: return null
+        val playerHtml = decode(
+            get(pack.playPath.replace("{vid}", vid), referer = detailPath, playerHeaders = true),
+        )
+        val stream = Regex(pack.streamRegex).find(playerHtml.replace("\\/", "/"))?.value ?: return null
+        return stream to streamHeaders()
     }
 
-    /** Dekode entitas yang sering muncul; `&#038;` wajib, kalau tidak parameter tanda tangan terpotong. */
-    private fun decode(s: String): String = s
-        .replace("&#038;", "&").replace("&#38;", "&")
-        .replace("&amp;", "&").replace("&#8217;", "’").replace("&#8211;", "–")
-        .replace("&quot;", "\"").replace("\\/", "/")
-
-    /**
-     * URL stream langsung (HLS/MP4 bertanda tangan). Ambil halaman player, dekode entitas HTML
-     * (`&#038;` → `&`, kalau tidak parameter tanda tangan ikut terpotong), lalu ekstrak URL-nya.
-     */
-    fun streamUrl(slug: String): String? {
-        val detailPath = pack.detailPath.replace("{slug}", slug)
-        val detailHtml = decode(get(detailPath))
-        val vid = Regex(pack.vidRegex).find(detailHtml)?.groupValues?.get(1) ?: return null
-        val playPath = pack.playPath.replace("{vid}", vid)
-        val playerHtml = decode(get(playPath, referer = detailPath, playerHeaders = true))
-        return Regex(pack.streamRegex).find(playerHtml)?.value
+    /** Halaman player (mode WebView kalau CDN menolak permintaan aplikasi). */
+    fun playPage(episodeSlug: String): String? {
+        val halaman = decode(get(pack.detailPath.replace("{slug}", episodeSlug)))
+        val vid = vidDari(halaman) ?: return null
+        return abs(pack.playPath.replace("{vid}", vid))
     }
 
     /** Header yang dibutuhkan CDN saat memutar. */
     fun streamHeaders(): Map<String, String> = mapOf(
         "User-Agent" to ua,
         "Referer" to abs(pack.streamReferer),
+        "Accept" to "*/*",
     )
+
+    private fun vidDari(halaman: String): String? =
+        Regex(pack.vidRegex).find(halaman)?.groupValues?.get(1)
+            ?: Regex("<iframe[^>]+src=\"([^\"]+)\"").find(halaman)?.groupValues?.get(1)
+                ?.let { Regex(pack.vidRegex).find(it)?.groupValues?.get(1) }
+
+    // --------------------------------------------------------------- bantu
+
+    private fun attr(blok: String, nama: String): String =
+        Regex("$nama=\"([^\"]*)\"").find(blok)?.groupValues?.get(1).orEmpty()
+
+    private fun judulHalaman(html: String): String =
+        Regex("<title[^>]*>(.*?)</title>", OPSI).find(html)?.groupValues?.get(1).orEmpty()
+
+    private fun stripTags(s: String): String =
+        s.replace(Regex("<[^>]+>", RegexOption.DOT_MATCHES_ALL), " ").replace(Regex("\\s+"), " ").trim()
+
+    /** Isi atribut meta (property atau name), dua urutan atribut didukung. */
+    private fun meta(html: String, key: String): String {
+        val k = Regex.escape(key)
+        Regex("<meta[^>]+(?:property|name)=\"$k\"[^>]*content=\"([^\"]*)\"", RegexOption.IGNORE_CASE)
+            .find(html)?.let { return it.groupValues[1] }
+        Regex("<meta[^>]+content=\"([^\"]*)\"[^>]*(?:property|name)=\"$k\"", RegexOption.IGNORE_CASE)
+            .find(html)?.let { return it.groupValues[1] }
+        return ""
+    }
+
+    /** Objek JSON-LD pertama yang punya `numberOfEpisodes` atau bertipe Series. */
+    private fun jsonLd(html: String): JSONObject? {
+        for (m in Regex("<script[^>]+application/ld\\+json[^>]*>(.*?)</script>", OPSI).findAll(html)) {
+            val o = runCatching { JSONObject(m.groupValues[1].trim()) }.getOrNull() ?: continue
+            val graf = o.optJSONArray("@graph")
+            if (graf != null) {
+                for (i in 0 until graf.length()) {
+                    val g = graf.optJSONObject(i) ?: continue
+                    if (g.has("numberOfEpisodes") || g.optString("@type").contains("Series")) return g
+                }
+            }
+            if (o.has("numberOfEpisodes") || o.optString("@type").contains("Series")) return o
+        }
+        return null
+    }
+
+    /** Dekode entitas yang sering muncul; `&#038;` wajib, kalau tidak parameter tanda tangan terpotong. */
+    private fun decode(s: String): String = s
+        .replace("&#038;", "&").replace("&#38;", "&")
+        .replace("&amp;", "&").replace("&#8211;", "–").replace("&#8212;", "—")
+        .replace("&#8216;", "‘").replace("&#8217;", "’")
+        .replace("&#8220;", "“").replace("&#8221;", "”")
+        .replace("&quot;", "\"").replace("&#039;", "'").replace("&nbsp;", " ")
+        .replace("\\/", "/")
 
     private companion object {
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; SM-A536E) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/120.0.0.0 Mobile Safari/537.36"
+
+        val OPSI = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
