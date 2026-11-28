@@ -308,6 +308,10 @@ class HomeViewModel(
         }
     }
 
+    /** Setelan filter konten 18+ — beranda memakainya untuk menampilkan sumber dewasa. */
+    val matureContent: StateFlow<Boolean> = settingsStore.matureContent
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     fun refresh() {
         load(refreshing = true)
         loadMangaReleases()

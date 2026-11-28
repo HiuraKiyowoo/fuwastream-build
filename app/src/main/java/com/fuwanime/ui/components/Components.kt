@@ -327,7 +327,10 @@ val ImageScrim = Color(0xFF0B0A0F)
  * Corner radius for poster cards in anime lists. Deliberately smaller than Material's medium (16dp):
  * dense grids read better with tighter corners, and the poster artwork stays the visual focus.
  */
-val ListCardShape = RoundedCornerShape(8.dp)
+val ListCardShape = RoundedCornerShape(6.dp)
+
+/** Bingkai kartu besar di carousel beranda: lebih bulat dari kartu daftar, tapi tidak selebar theme.large. */
+val HeroCardShape = RoundedCornerShape(12.dp)
 
 /** Fully rounded primary badge for newly aired titles. */
 @Composable
@@ -386,17 +389,11 @@ fun SectionHeader(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     onSeeAll: (() -> Unit)? = null,
-    /** Small primary accent bar before the title; part of the expressive look, opt out per call site. */
-    accent: Boolean = true,
 ) {
     Row(
         modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (accent) {
-            Box(Modifier.width(4.dp).height(20.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
-            Spacer(Modifier.width(8.dp))
-        }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             if (subtitle != null) {

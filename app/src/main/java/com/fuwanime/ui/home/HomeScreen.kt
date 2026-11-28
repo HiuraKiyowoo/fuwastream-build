@@ -2,6 +2,7 @@ package com.fuwanime.ui.home
 
 import com.fuwanime.R
 import com.fuwanime.ui.components.LiveDot
+import com.fuwanime.ui.components.HeroCardShape
 import com.fuwanime.ui.components.ListCardShape
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -107,6 +108,15 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.fuwanime.ui.source.SourceSwitchState
+import com.fuwanime.ui.source.SourceSwitchSlot
+import com.fuwanime.ui.source.SourceHomeScreen
+import com.fuwanime.data.source.SourceRegistry
+import com.fuwanime.data.source.SourcePack
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -170,6 +180,10 @@ fun HomeRoute(
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
     val showRestore by vm.showRestorePrompt.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.onOpened() }
+    val switch = remember { SourceSwitchState() }
+    val mature by vm.matureContent.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val packs = remember { SourceRegistry(context).bundled() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val restore = rememberRestoreFlow(
@@ -178,7 +192,10 @@ fun HomeRoute(
         onMessage = { message -> scope.launch { snackbar.showSnackbar(message) } },
     )
     Box(Modifier.fillMaxSize()) {
-        HomeScreen(
+        val paket = if (mature) packs.firstOrNull() else null
+        if (switch.hentai && paket != null) {
+            SourceHomeScreen(paket, switch, Modifier.fillMaxSize())
+        } else HomeScreen(
             state = state,
             favoriteIds = favoriteIds,
             onToggleFavorite = vm::toggleFavorite,
@@ -199,6 +216,14 @@ fun HomeRoute(
             onSettings = onSettings,
             onSchedule = onSchedule,
             onExplore = onExplore,
+            switch = switch,
+        )
+        SourceSwitchSlot(
+            state = switch,
+            packs = if (mature) packs else emptyList(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = LocalNavBarPadding.current + 12.dp),
         )
         FuwaSnackbarHost(
             snackbar,
@@ -230,9 +255,27 @@ private fun HomeScreen(
     onSettings: () -> Unit,
     onSchedule: () -> Unit,
     onExplore: (String?) -> Unit,
+    switch: SourceSwitchState,
 ) {
     val listState = rememberLazyListState()
     val feed = state.feed
+
+    // Pemilih sumber: sembunyikan saat menurun, munculkan saat menaik, dan selalu muncul di paling atas.
+    val switchScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y < -6f) switch.visible = false
+                    else if (available.y > 6f) switch.visible = true
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (i, o) -> if (i == 0 && o <= 4) switch.visible = true }
+    }
     var showUpdateSheet by remember { mutableStateOf(false) }
 
     // The bar turns tonal once the hero card has mostly slid underneath it.
@@ -243,7 +286,7 @@ private fun HomeScreen(
     }
 
     PullToRefreshBox(isRefreshing = feed.refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp + LocalNavBarPadding.current), modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp + LocalNavBarPadding.current), modifier = Modifier.fillMaxSize().nestedScroll(switchScroll)) {
             item(key = "hero") {
                 val heroLoading = feed.loading && state.hero.isEmpty()
                 Crossfade(heroLoading, animationSpec = tween(Motion.Medium), label = "hero") { loading ->
@@ -251,7 +294,7 @@ private fun HomeScreen(
                         SkeletonBox(
                             Modifier.padding(top = heroClearance()).padding(horizontal = 20.dp)
                                 .fillMaxWidth().height(heroCardHeightDp(LocalDensity.current.fontScale).dp),
-                            shape = MaterialTheme.shapes.large,
+                            shape = HeroCardShape,
                         )
                     } else if (state.hero.isNotEmpty()) {
                         HeroPager(state.hero, favoriteIds, onToggleFavorite) { onAnimeClick(it, "home-hero") }
@@ -499,7 +542,7 @@ private fun MangaContinueCard(entry: MangaHistoryEntity, onClick: () -> Unit, on
         interactionSource = press,
     ) {
         Column(Modifier.padding(8.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(ListCardShape)) {
                 NetImage(
                     entry.coverUrl.orEmpty(),
                     Modifier.fillMaxSize(),
@@ -841,7 +884,7 @@ private fun HeroCard(
     val press = remember { MutableInteractionSource() }
     Surface(
         color = container,
-        shape = MaterialTheme.shapes.large,
+        shape = HeroCardShape,
         modifier = Modifier.fillMaxSize(),
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -973,7 +1016,7 @@ private fun RankedRow(items: List<Anime>, onClick: (Anime) -> Unit, origin: Stri
                         .height(152.dp)
                         .pressScale(press)
                         .sharedKey(sharedPosterKey(anime.id, origin))
-                        .clip(MaterialTheme.shapes.small)
+                        .clip(ListCardShape)
                         .clickable(interactionSource = press, indication = LocalIndication.current) { onClick(anime) },
                     anime.title,
                 )

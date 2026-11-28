@@ -1,0 +1,23 @@
+package com.fuwanime.data.source
+
+import android.content.Context
+import com.squareup.moshi.Moshi
+
+/** Memuat paket sumber yang dibundel di `assets/sources/*.json` (nantinya juga dari repo GitHub). */
+class SourceRegistry(private val context: Context) {
+
+    private val adapter = Moshi.Builder().build().adapter(SourcePack::class.java)
+
+    fun bundled(): List<SourcePack> {
+        val names = runCatching { context.assets.list("sources")?.toList() }.getOrNull().orEmpty()
+        return names.filter { it.endsWith(".json") }.mapNotNull { name ->
+            runCatching {
+                context.assets.open("sources/$name").bufferedReader().use { adapter.fromJson(it.readText()) }
+            }.getOrNull()
+        }
+    }
+
+    fun pack(id: String): SourcePack? = bundled().firstOrNull { it.id == id }
+
+    fun engine(id: String): SourceEngine? = pack(id)?.let { SourceEngine(it) }
+}
