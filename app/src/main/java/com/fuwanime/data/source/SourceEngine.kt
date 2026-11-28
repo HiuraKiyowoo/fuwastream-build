@@ -225,6 +225,14 @@ class SourceEngine(
         Regex("(\\d+)\\s*episode", RegexOption.IGNORE_CASE).find(desc)?.let {
             chips += SourceChip(pack.itemLabel, it.groupValues[1])
         }
+        // Sebagian halaman tidak menaruh genre di JSON-LD; deskripsi memuat "Genre: A, B, C".
+        if (chips.none { it.label == "Genre" }) {
+            Regex("Genre\\s*:\\s*([^.|]+)", RegexOption.IGNORE_CASE).find(desc)?.let { m ->
+                m.groupValues[1].split(',', '·').map { it.trim() }
+                    .filter { it.isNotBlank() && it.length < 24 }
+                    .forEach { chips += SourceChip("Genre", it) }
+            }
+        }
         ld?.optString("datePublished").orEmpty().take(4).takeIf { it.length == 4 }?.let {
             chips += SourceChip("Rilis", it)
         }

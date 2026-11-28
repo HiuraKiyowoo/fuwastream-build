@@ -79,6 +79,7 @@ import com.fuwanime.data.source.SourcePack
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -197,8 +198,8 @@ fun SourceHomeScreen(
                 "putar" -> play?.let { SourcePlayer(it, onBack = { play = null }) }
 
                 "detail" -> bukaSlug?.let { slug ->
-                    val posterKartu = home?.sections?.flatMap { it.items }?.firstOrNull { it.slug == slug }?.poster
-                        ?: home?.hero?.firstOrNull { it.slug == slug }?.poster ?: ""
+                    val itemKartu = (home?.hero.orEmpty() + home?.sections.orEmpty().flatMap { it.items })
+                        .firstOrNull { it.slug == slug || slug.startsWith(it.slug) }
                     SourceDetailScreen(
                         engine = engine,
                         pack = pack,
@@ -208,7 +209,8 @@ fun SourceHomeScreen(
                         onOpen = { bukaSlug = it },
                         onSearch = onSearch,
                         onSettings = onSettings,
-                        posterAwal = posterKartu,
+                        posterAwal = itemKartu?.poster.orEmpty(),
+                        tagKartu = itemKartu?.tags.orEmpty(),
                     )
                 }
 
@@ -326,8 +328,10 @@ fun SourceDetailScreen(
     onOpen: (String) -> Unit,
     onSearch: () -> Unit = {},
     onSettings: () -> Unit = {},
-    /** Poster dari kartu beranda; dipakai kalau halaman detail tidak punya og:image. */
+    /** Poster dari kartu beranda: sumber utama, halaman detail kerap hanya memberi favicon. */
     posterAwal: String = "",
+    /** Label kategori dari kartu (Hentai / Sub / JAV / Ongoing). */
+    tagKartu: List<String> = emptyList(),
 ) {
     var detail by remember(slug) { mutableStateOf<SourceDetail?>(null) }
     var loading by remember(slug) { mutableStateOf(true) }
@@ -399,7 +403,7 @@ fun SourceDetailScreen(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 96.dp),
             ) {
-                item("kepala") { DetailHeader(d, d.poster.ifBlank { posterAwal }) }
+                item("kepala") { DetailHeader(d, posterAwal.ifBlank { d.poster }, (d.tags + tagKartu).distinct()) }
 
                 if (d.synopsis.isNotBlank()) {
                     item("sinopsis") {
@@ -447,7 +451,7 @@ fun SourceDetailScreen(
 /** Kepala detail: sama seperti layar Anime (backdrop + poster menumpuk + judul + meta). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailHeader(d: SourceDetail, poster: String = d.poster) {
+private fun DetailHeader(d: SourceDetail, poster: String = d.poster, tags: List<String> = d.tags) {
     val bg = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxWidth()) {
         if (poster.isNotBlank()) {
@@ -496,12 +500,12 @@ private fun DetailHeader(d: SourceDetail, poster: String = d.poster) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 6.dp),
                 )
-                if (d.tags.isNotEmpty()) {
+                if (tags.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(top = 8.dp),
                     ) {
-                        d.tags.forEach { tag ->
+                        tags.forEach { tag ->
                             Text(
                                 tag,
                                 style = MaterialTheme.typography.labelSmall,
@@ -568,52 +572,49 @@ private fun SourcePlayer(play: Play, onBack: () -> Unit) {
     var pakaiWeb by remember(play.url, play.web) { mutableStateOf(play.url == null) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
-            pakaiWeb && play.web != null -> WebPlayer(play.web)
-            play.url != null -> ExoPlayerBox(play) { if (play.web != null) pakaiWeb = true }
-            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Stream tidak tersedia", color = Color.White)
-                    if (!play.catatan.isNullOrBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            play.catatan!!,
-                            color = Color.White.copy(alpha = 0.75f),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 24.dp),
-                        )
-                    }
+            pakaiWeb && play.web != null -> {
+                WebPlayer(play.web)
+                TextButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
+                    Text("‹ Kembali", color = Color.White)
                 }
             }
-        }
-        // Bar atas bergaya pemutar Anime: gradien + kembali + judul.
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)))
-                .padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) { Text("‹ Kembali", color = Color.White) }
-            Text(
-                play.judul,
-                style = MaterialTheme.typography.titleSmall,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            play.url != null -> ExoPlayerBox(play, onBack) { if (play.web != null) pakaiWeb = true }
+            else -> Column(
+                Modifier.fillMaxSize().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text("Stream tidak tersedia", color = Color.White)
+                if (!play.catatan.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        play.catatan!!,
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onBack) { Text("Kembali") }
+            }
         }
     }
 }
 
+/**
+ * Kontrol pemutar yang mengikuti `Controls()` layar Anime: scrim 4 lapis, bar atas 4dp,
+ * transport tengah (mundur 10 s · lingkaran 64dp · maju 10 s) jarak 36dp, bawah slider + waktu
+ * dengan padding 32/12. Auto-hide 3,5 s, ketuk untuk memunculkan lagi.
+ */
 @Composable
-private fun ExoPlayerBox(play: Play, onGagal: () -> Unit) {
+private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onGagal: () -> Unit) {
     val ctx = LocalContext.current
     var gagal by remember(play.url) { mutableStateOf(false) }
     var tampil by remember { mutableStateOf(true) }
     var posisi by remember { mutableStateOf(0L) }
     var durasi by remember { mutableStateOf(0L) }
     var sedangMain by remember { mutableStateOf(true) }
+    var buffering by remember { mutableStateOf(true) }
+    var seret by remember { mutableStateOf<Float?>(null) }
 
     val player = remember(play.url) {
         val ds = DefaultHttpDataSource.Factory()
@@ -633,6 +634,10 @@ private fun ExoPlayerBox(play: Play, onGagal: () -> Unit) {
             override fun onPlayerError(error: PlaybackException) {
                 gagal = true
             }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                buffering = state == Player.STATE_BUFFERING
+            }
         }
         player.addListener(listener)
         onDispose {
@@ -640,7 +645,6 @@ private fun ExoPlayerBox(play: Play, onGagal: () -> Unit) {
             player.release()
         }
     }
-    // Denyut posisi: sama seperti kontrol pemutar Anime (diperbarui tiap 0,5 s).
     LaunchedEffect(player) {
         while (true) {
             posisi = player.currentPosition.coerceAtLeast(0L)
@@ -662,11 +666,11 @@ private fun ExoPlayerBox(play: Play, onGagal: () -> Unit) {
                 PlayerView(v).apply {
                     this.player = player
                     useController = false
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                 }
             },
             modifier = Modifier.fillMaxSize(),
         )
-        // Ketuk di mana saja untuk memunculkan/menyembunyikan kontrol.
         Box(
             Modifier
                 .fillMaxSize()
@@ -676,58 +680,101 @@ private fun ExoPlayerBox(play: Play, onGagal: () -> Unit) {
                 ) { tampil = !tampil },
         )
 
+        if (buffering && !gagal) {
+            CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+        }
+
         if (tampil) {
-            // Tengah: -10 s, putar/jeda, +10 s.
+            // Scrim yang sama dengan pemutar Anime: gelap di atas dan bawah, tipis di tengah.
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.7f),
+                        0.3f to Color.Black.copy(alpha = 0.25f),
+                        0.7f to Color.Black.copy(alpha = 0.25f),
+                        1f to Color.Black.copy(alpha = 0.75f),
+                    ),
+                ),
+            )
+
+            // Bar atas: kembali + judul.
             Row(
-                Modifier.align(Alignment.Center),
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Rounded.ArrowBack, "Kembali", tint = Color.White)
+                }
+                Text(
+                    play.judul,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Transport tengah: jarak 36dp, tombol utama lingkaran 64dp (sama seperti Anime).
+            Row(
+                Modifier.align(Alignment.Center),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(36.dp),
+            ) {
+                TransportButton(Icons.Rounded.FastRewind, "Mundur 10 detik") {
                     player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
                     tampil = true
-                }) {
-                    Icon(Icons.Rounded.FastRewind, "Mundur 10 detik", tint = Color.White)
                 }
-                IconButton(onClick = {
-                    if (player.isPlaying) player.pause() else player.play()
-                    tampil = true
-                }) {
+                Box(
+                    Modifier
+                        .size(64.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .clickable {
+                            if (player.isPlaying) player.pause() else {
+                                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+                                player.play()
+                            }
+                            tampil = true
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         if (sedangMain) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         if (sedangMain) "Jeda" else "Putar",
                         tint = Color.White,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(38.dp),
                     )
                 }
-                IconButton(onClick = {
+                TransportButton(Icons.Rounded.FastForward, "Maju 10 detik") {
                     player.seekTo(player.currentPosition + 10_000)
                     tampil = true
-                }) {
-                    Icon(Icons.Rounded.FastForward, "Maju 10 detik", tint = Color.White)
                 }
             }
 
-            // Bawah: waktu, bilah geser, durasi, layar penuh.
-            Column(
+            // Bawah: waktu + slider, padding 32/12 seperti versi layar penuh Anime.
+            Row(
                 Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 32.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(waktu(posisi), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Slider(
-                        value = if (durasi > 0) (posisi.toFloat() / durasi).coerceIn(0f, 1f) else 0f,
-                        onValueChange = { frac ->
-                            if (durasi > 0) player.seekTo((frac * durasi).toLong())
-                            tampil = true
-                        },
-                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                    )
-                    Text(waktu(durasi), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                }
+                Text(waktu(posisi), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = seret ?: if (durasi > 0) (posisi.toFloat() / durasi).coerceIn(0f, 1f) else 0f,
+                    onValueChange = { frac ->
+                        seret = frac
+                        tampil = true
+                    },
+                    onValueChangeFinished = {
+                        val frac = seret
+                        if (frac != null && durasi > 0) player.seekTo((frac * durasi).toLong())
+                        seret = null
+                    },
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                )
+                Text(waktu(durasi), color = Color.White, style = MaterialTheme.typography.labelMedium)
             }
         }
 
@@ -743,6 +790,17 @@ private fun ExoPlayerBox(play: Play, onGagal: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TransportButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    deskripsi: String,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick) {
+        Icon(icon, deskripsi, tint = Color.White, modifier = Modifier.size(30.dp))
     }
 }
 
