@@ -827,7 +827,7 @@ private fun WideCardRow(items: List<Anime>, onClick: (Anime) -> Unit) {
 
 /** Featured carousel: large rounded tonal cards that peek past the edges, auto-advancing every 6s. */
 @Composable
-private fun HeroPager(items: List<Anime>, favoriteIds: Set<String>, onToggleFavorite: (Anime) -> Unit, onOpen: (Anime) -> Unit) {
+fun HeroPager(items: List<Anime>, favoriteIds: Set<String>, onToggleFavorite: (Anime) -> Unit, onOpen: (Anime) -> Unit) {
     val pager = rememberPagerState { items.size }
     LaunchedEffect(pager, items.size) {
         while (items.size > 1) {

@@ -277,7 +277,9 @@ class SourceEngine(
     fun streamHeaders(): Map<String, String> = mapOf(
         "User-Agent" to ua,
         "Referer" to abs(pack.streamReferer),
+        "Origin" to pack.base.trimEnd('/'),
         "Accept" to "*/*",
+        "Accept-Language" to acceptLanguage,
     )
 
     private fun vidDari(halaman: String): String? =
