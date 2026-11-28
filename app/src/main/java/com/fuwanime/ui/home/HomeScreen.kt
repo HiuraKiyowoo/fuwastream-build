@@ -187,6 +187,8 @@ fun HomeRoute(
     // Dua list state terpisah: posisi scroll Anime dan kategori lain tidak saling ganggu.
     val animeList = rememberLazyListState()
     val sourceList = rememberLazyListState()
+    // Layar dalam sumber: switcher hanya tampil di beranda, bukan di detail/pemutar.
+    var layarSumber by remember { mutableStateOf("beranda") }
     LaunchedEffect(sumberId, mature) {
         switch.hentai = mature && sumberId != "anime"
     }
@@ -219,6 +221,7 @@ fun HomeRoute(
                 listState = sourceList,
                 onSearch = onSearch,
                 onSettings = onSettings,
+                onLayar = { layarSumber = it },
                 modifier = Modifier.fillMaxSize(),
             )
         } else HomeScreen(
@@ -246,7 +249,7 @@ fun HomeRoute(
             listState = animeList,
         )
         }
-        SourceSwitchSlot(
+        if (layarSumber == "beranda") SourceSwitchSlot(
             state = switch,
             packs = if (mature) packs else emptyList(),
             onChange = { hentai ->

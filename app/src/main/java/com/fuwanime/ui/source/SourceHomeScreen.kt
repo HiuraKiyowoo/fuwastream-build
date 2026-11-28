@@ -125,6 +125,8 @@ fun SourceHomeScreen(
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     onSearch: () -> Unit = {},
     onSettings: () -> Unit = {},
+    /** "beranda" | "detail" | "putar" — dipakai induk untuk menyembunyikan switcher. */
+    onLayar: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val engine = remember(pack.id) { SourceEngine(pack) }
@@ -191,6 +193,8 @@ fun SourceHomeScreen(
         bukaSlug != null -> "detail"
         else -> "beranda"
     }
+
+    LaunchedEffect(layar) { onLayar(layar) }
 
     Crossfade(targetState = layar, animationSpec = tween(220), label = "sumber") { tujuan ->
         Box(modifier.fillMaxSize()) {
@@ -401,7 +405,10 @@ fun SourceDetailScreen(
 
             else -> LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 96.dp),
+                contentPadding = PaddingValues(
+                    bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+                        .asPaddingValues().calculateBottomPadding() + 88.dp,
+                ),
             ) {
                 item("kepala") { DetailHeader(d, posterAwal.ifBlank { d.poster }, (d.tags + tagKartu).distinct()) }
 
@@ -428,6 +435,14 @@ fun SourceDetailScreen(
                     }
                 }
 
+                if (d.items.size > 1) {
+                    item("cta") {
+                        Button(
+                            onClick = { onPlay(d.items.first(), d.title) },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                        ) { Text("Putar ${d.items.first().label}") }
+                    }
+                }
                 if (d.items.size == 1) {
                     item("putar") {
                         Button(
@@ -438,7 +453,7 @@ fun SourceDetailScreen(
                 } else {
                     item("label") { SectionHeader(title = pack.itemLabel) }
                     items(d.items, key = { it.slug }) { ep ->
-                        EpisodeRowSource(d, ep) { onPlay(ep, d.title) }
+                        EpisodeRowSource(posterAwal.ifBlank { d.poster }, ep, d.title) { onPlay(ep, d.title) }
                     }
                 }
 
@@ -453,6 +468,8 @@ fun SourceDetailScreen(
 @Composable
 private fun DetailHeader(d: SourceDetail, poster: String = d.poster, tags: List<String> = d.tags) {
     val bg = MaterialTheme.colorScheme.background
+    val genreList = (d.chips.filter { it.label == "Genre" }.map { it.value } +
+        tags.filter { it.any { c -> c.isLetter() } }).distinct().take(6)
     Box(Modifier.fillMaxWidth()) {
         if (poster.isNotBlank()) {
             NetImage(
@@ -500,12 +517,12 @@ private fun DetailHeader(d: SourceDetail, poster: String = d.poster, tags: List<
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 6.dp),
                 )
-                if (tags.isNotEmpty()) {
+                if (genreList.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(top = 8.dp),
                     ) {
-                        tags.forEach { tag ->
+                        genreList.forEach { tag ->
                             Text(
                                 tag,
                                 style = MaterialTheme.typography.labelSmall,
@@ -524,7 +541,7 @@ private fun DetailHeader(d: SourceDetail, poster: String = d.poster, tags: List<
 
 /** Satu baris episode: thumbnail poster beranda (124x70) + judul + subjudul, seperti EpisodeRow Anime. */
 @Composable
-private fun EpisodeRowSource(d: SourceDetail, ep: SourceEpisode, onClick: () -> Unit) {
+private fun EpisodeRowSource(poster: String, ep: SourceEpisode, judulSeri: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -533,16 +550,16 @@ private fun EpisodeRowSource(d: SourceDetail, ep: SourceEpisode, onClick: () -> 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(124.dp).height(70.dp).clip(RoundedCornerShape(10.dp))) {
-            if (d.poster.isNotBlank()) {
-                NetImage(d.poster, Modifier.fillMaxSize(), null, ContentScale.Crop)
+            if (poster.isNotBlank()) {
+                NetImage(poster, Modifier.fillMaxSize(), null, ContentScale.Crop)
             }
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(ep.label, style = MaterialTheme.typography.titleSmall)
-            if (d.title.isNotBlank()) {
+            if (judulSeri.isNotBlank()) {
                 Text(
-                    d.title,
+                    judulSeri,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -550,7 +567,6 @@ private fun EpisodeRowSource(d: SourceDetail, ep: SourceEpisode, onClick: () -> 
                 )
             }
         }
-        Text("Putar", style = MaterialTheme.typography.labelMedium)
     }
 }
 
