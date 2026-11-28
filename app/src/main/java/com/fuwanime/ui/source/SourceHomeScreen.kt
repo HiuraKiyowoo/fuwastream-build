@@ -80,6 +80,7 @@ import com.fuwanime.data.source.SourceEpisode
 import com.fuwanime.data.source.SourceHome
 import com.fuwanime.data.source.SourceItem
 import com.fuwanime.data.source.SourcePack
+import com.fuwanime.data.source.SourceSection
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
@@ -210,9 +211,14 @@ fun SourceHomeScreen(
     Crossfade(targetState = layar, animationSpec = tween(220), label = "sumber") { tujuan ->
         Box(modifier.fillMaxSize()) {
             when (tujuan) {
-                "putar" -> play?.let { SourcePlayer(it, onBack = { play = null }) }
+                "putar" -> {
+                    val p = play
+                    if (p != null) SourcePlayer(p, onBack = { play = null })
+                }
 
-                "semua" -> lihatSemua?.let { bagian ->
+                "semua" -> {
+                    val bagian = lihatSemua
+                    if (bagian != null)
                     SectionListScreen(
                         judul = bagian.title,
                         items = bagian.items,
@@ -223,7 +229,9 @@ fun SourceHomeScreen(
                     )
                 }
 
-                "detail" -> bukaSlug?.let { slug ->
+                "detail" -> {
+                    val slug = bukaSlug
+                    if (slug != null) {
                     val itemKartu = (home?.hero.orEmpty() + home?.sections.orEmpty().flatMap { it.items })
                         .firstOrNull { it.id == slug || it.slug == slug || slug.startsWith(it.slug) }
                     SourceDetailScreen(
@@ -238,6 +246,7 @@ fun SourceHomeScreen(
                         posterAwal = itemKartu?.poster.orEmpty(),
                         tagKartu = itemKartu?.tags.orEmpty(),
                     )
+                    }
                 }
 
                 else -> Box(Modifier.fillMaxSize()) {
