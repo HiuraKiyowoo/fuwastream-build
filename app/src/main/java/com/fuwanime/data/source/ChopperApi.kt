@@ -20,7 +20,7 @@ class ChopperApi(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .apply {
-            if (cacheDir != null) cache(java.io.File(cacheDir, "api"), 24L * 1024 * 1024)
+            if (cacheDir != null) cache(okhttp3.Cache(java.io.File(cacheDir, "api"), 24L * 1024 * 1024))
         }
         .build()
 
