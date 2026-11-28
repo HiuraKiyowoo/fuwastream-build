@@ -190,13 +190,13 @@ fun HomeRoute(
     LaunchedEffect(sumberId, mature) {
         switch.hentai = mature && sumberId != "anime"
     }
+    val context = LocalContext.current
+    val packs = remember { SourceRegistry(context).bundled() }
     LaunchedEffect(switch.hentai) {
         if (switch.hentai != (sumberId != "anime")) {
             vm.setHomeSource(if (switch.hentai) (packs.firstOrNull()?.id ?: "anime") else "anime")
         }
     }
-    val context = LocalContext.current
-    val packs = remember { SourceRegistry(context).bundled() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val restore = rememberRestoreFlow(

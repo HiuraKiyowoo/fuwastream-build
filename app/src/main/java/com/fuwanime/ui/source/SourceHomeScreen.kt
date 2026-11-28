@@ -28,6 +28,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -305,15 +310,15 @@ fun SourceDetailScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            androidx.compose.material3.IconButton(onClick = onSearch) {
-                androidx.compose.material3.Icon(
-                    androidx.compose.material.icons.Icons.Rounded.Search,
+            IconButton(onClick = onSearch) {
+                Icon(
+                    Icons.Rounded.Search,
                     contentDescription = "Cari",
                 )
             }
-            androidx.compose.material3.IconButton(onClick = onSettings) {
-                androidx.compose.material3.Icon(
-                    androidx.compose.material.icons.Icons.Rounded.Settings,
+            IconButton(onClick = onSettings) {
+                Icon(
+                    Icons.Rounded.Settings,
                     contentDescription = "Setelan",
                 )
             }
