@@ -24,6 +24,10 @@ data class SourcePack(
     val sectionMarker: String = "",
     /** Kelas penanda slide hero/carousel; "" = tidak ada hero. */
     val heroMarker: String = "",
+    /** Judul section yang dipakai sebagai hero carousel (mis. "Populer minggu ini"). */
+    val heroSection: String = "",
+    /** Kata kunci judul blok "terkait" di halaman detail (dicocokkan tanpa peduli huruf besar). */
+    val relatedHeading: String = "terkait",
 
     /** Jalur daftar cadangan (dipakai kalau [listSource] = "rest"). */
     val listPath: String = "/wp-json/wp/v2/posts?per_page=24&orderby=date&order=desc&page={page}",
@@ -57,6 +61,8 @@ data class SourceItem(
     val title: String,
     val poster: String = "",
     val number: String = "",
+    /** Label kecil dari kartu/detail, mis. Hentai / Sub / JAV / Ongoing. */
+    val tags: List<String> = emptyList(),
 )
 
 /** Satu section beranda (judul + kartu). */
@@ -87,6 +93,10 @@ data class SourceDetail(
     /** "series" | "single" | "comic" */
     val kind: String = "series",
     val items: List<SourceEpisode> = emptyList(),
+    /** Label kategori dari halaman detail (Hentai, Sub, TV, JAV, Ongoing...). */
+    val tags: List<String> = emptyList(),
+    /** "Series terkait" di halaman detail. */
+    val related: List<SourceItem> = emptyList(),
     val player: String = "exo",
 )
 

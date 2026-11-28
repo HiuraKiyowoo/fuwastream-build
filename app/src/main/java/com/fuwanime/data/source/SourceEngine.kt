@@ -59,15 +59,23 @@ class SourceEngine(
             return SourceHome(hero, listOf(SourceSection(pack.name, cards(html))))
         }
         val sections = ArrayList<SourceSection>()
+        var heroDariSection: List<SourceItem> = emptyList()
+        val kunciHero = pack.heroSection.trim().lowercase()
         for (blok in html.split("<section", ignoreCase = true).drop(1)) {
             val kelas = attr(blok, "class")
             if (!kelas.contains(pack.sectionMarker, ignoreCase = true)) continue
             val judul = Regex("<h[12][^>]*>(.*?)</h[12]>", OPSI)
                 .find(blok)?.groupValues?.get(1)?.let { decode(stripTags(it)) }.orEmpty()
             val isi = cards(blok)
-            if (isi.isNotEmpty()) sections += SourceSection(judul.ifBlank { pack.name }, isi)
+            if (isi.isEmpty()) continue
+            // Section yang diminta jadi hero dipakai sebagai carousel, tidak diulang di daftar.
+            if (kunciHero.isNotEmpty() && judul.lowercase().contains(kunciHero)) {
+                heroDariSection = isi
+                continue
+            }
+            sections += SourceSection(judul.ifBlank { pack.name }, isi)
         }
-        return SourceHome(hero, sections)
+        return SourceHome(if (hero.isNotEmpty()) hero else heroDariSection, sections)
     }
 
     /** Slide hero: satu blok per penanda, ambil tautan + gambar + judul. */
@@ -86,6 +94,15 @@ class SourceEngine(
         return out.distinctBy { it.slug }
     }
 
+    /** Label kategori dari badge di kartu/halaman detail, mis. Hentai / Sub / JAV / Ongoing. */
+    private fun badges(blok: String): List<String> =
+        Regex("<span[^>]*class=\"[^\"]*badge[^\"]*\"[^>]*>(.*?)</span>", OPSI)
+            .findAll(blok)
+            .map { decode(stripTags(it.groupValues[1])) }
+            .filter { it.isNotBlank() && it.length < 24 }
+            .distinct()
+            .toList()
+
     /** Kartu `<article>`: slug + poster + judul. Dipakai untuk section mana pun. */
     private fun cards(blok: String): List<SourceItem> {
         val out = LinkedHashMap<String, SourceItem>()
@@ -101,7 +118,12 @@ class SourceEngine(
             if (slug.isBlank() || out.containsKey(slug)) continue
             val judul = reJudul.find(kartu)?.groupValues?.get(1)?.let { decode(stripTags(it)) }
                 ?: Regex("alt=\"([^\"]+)\"").find(kartu)?.groupValues?.get(1).orEmpty()
-            out[slug] = SourceItem(slug, decode(judul).ifBlank { slug.replace('-', ' ') }, abs(img))
+            out[slug] = SourceItem(
+                slug = slug,
+                title = decode(judul).ifBlank { slug.replace('-', ' ') },
+                poster = abs(img),
+                tags = badges(kartu),
+            )
         }
         return out.values.toList()
     }
@@ -185,9 +207,14 @@ class SourceEngine(
             chips += SourceChip("Rilis", it)
         }
 
-        val jumlah = ld?.optInt("numberOfEpisodes", 0)?.takeIf { it > 0 }
-            ?: Regex("(\\d+)\\s*episode", RegexOption.IGNORE_CASE).find(desc)?.groupValues?.get(1)?.toIntOrNull()
-            ?: 0
+        // Nomor episode yang benar-benar disebut di halaman (mis. 1..8) + jumlah dari JSON-LD.
+        val dariHalaman = Regex("-episode-(\\d+)").findAll(html)
+            .mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+        val jumlah = maxOf(
+            ld?.optInt("numberOfEpisodes", 0) ?: 0,
+            dariHalaman.maxOrNull() ?: 0,
+            Regex("(\\d+)\\s*episode", RegexOption.IGNORE_CASE).find(desc)?.groupValues?.get(1)?.toIntOrNull() ?: 0,
+        )
 
         val items: List<SourceEpisode> = if (jumlah > 1) {
             (jumlah downTo 1).map { n ->
@@ -205,8 +232,24 @@ class SourceEngine(
             chips = chips.distinct(),
             kind = if (jumlah > 1) "series" else "single",
             items = items,
+            tags = badges(html).ifEmpty { chips.map { it.value } }.distinct().take(6),
+            related = relatedItems(html),
             player = pack.player,
         )
+    }
+
+    /** Kartu di blok "Series terkait" pada halaman detail. */
+    private fun relatedItems(html: String): List<SourceItem> {
+        val kunci = pack.relatedHeading.trim().lowercase()
+        if (kunci.isEmpty()) return emptyList()
+        for (h in Regex("<h[1-4][^>]*>(.*?)</h[1-4]>", OPSI).findAll(html)) {
+            val judul = decode(stripTags(h.groupValues[1])).lowercase()
+            if (!judul.contains(kunci)) continue
+            val blok = html.substring(h.range.last, minOf(html.length, h.range.last + 6000))
+                .substringBefore("</section>")
+            return cards(blok).take(12)
+        }
+        return emptyList()
     }
 
     // ---------------------------------------------------------------- putar

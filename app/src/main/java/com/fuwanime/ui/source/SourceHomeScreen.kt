@@ -3,6 +3,7 @@ package com.fuwanime.ui.source
 import android.annotation.SuppressLint
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -139,6 +140,11 @@ fun SourceHomeScreen(
         }
     }
 
+    // Tombol back: dari pemutar ke detail, dari detail ke beranda — bukan keluar aplikasi.
+    BackHandler(enabled = play != null || bukaSlug != null) {
+        if (play != null) play = null else bukaSlug = null
+    }
+
     Box(modifier.fillMaxSize()) {
         val sekarang = play
         val slug = bukaSlug
@@ -151,6 +157,7 @@ fun SourceHomeScreen(
                 slug = slug,
                 onBack = { bukaSlug = null },
                 onPlay = putar,
+                onOpen = { bukaSlug = it },
             )
 
             else -> LazyColumn(
@@ -229,25 +236,49 @@ private fun HeroRow(items: List<SourceItem>, onClick: (SourceItem) -> Unit) {
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onClick(item) },
             ) {
+                // Banner 16:9 memakai poster yang ada: versi penuh sebagai latar, versi kecil sebagai kartu.
                 NetImage(item.poster, Modifier.fillMaxSize(), item.title, ContentScale.Crop)
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(
                             androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                                listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.86f)),
                             ),
                         ),
                 )
-                Text(
-                    item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
-                )
+                Row(
+                    Modifier.align(Alignment.BottomStart).padding(12.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    if (item.poster.isNotBlank()) {
+                        NetImage(
+                            item.poster,
+                            Modifier.width(46.dp).height(69.dp).clip(RoundedCornerShape(6.dp)),
+                            item.title,
+                            ContentScale.Crop,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Column(Modifier.weight(1f, fill = false)) {
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (item.tags.isNotEmpty()) {
+                            Text(
+                                item.tags.joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.82f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -265,6 +296,7 @@ fun SourceDetailScreen(
     slug: String,
     onBack: () -> Unit,
     onPlay: (SourceEpisode) -> Unit,
+    onOpen: (String) -> Unit,
 ) {
     var detail by remember(slug) { mutableStateOf<SourceDetail?>(null) }
     var loading by remember(slug) { mutableStateOf(true) }
@@ -340,6 +372,21 @@ fun SourceDetailScreen(
                                     )
                                 }
                             }
+                            if (d.tags.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    d.tags.forEach { tag ->
+                                        Text(
+                                            tag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 pack.name,
@@ -376,9 +423,19 @@ fun SourceDetailScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .clickable { onPlay(ep) }
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            // Poster episode memakai poster beranda (situs tidak menyediakan thumbnail per episode).
+                            if (d.poster.isNotBlank()) {
+                                NetImage(
+                                    d.poster,
+                                    Modifier.width(48.dp).height(72.dp).clip(ListCardShape),
+                                    ep.label,
+                                    ContentScale.Crop,
+                                )
+                                Spacer(Modifier.width(12.dp))
+                            }
                             Text(
                                 ep.label,
                                 style = MaterialTheme.typography.bodyLarge,
@@ -386,6 +443,18 @@ fun SourceDetailScreen(
                             )
                             Text("Putar", style = MaterialTheme.typography.labelMedium)
                         }
+                    }
+                }
+
+                if (d.related.isNotEmpty()) {
+                    item("terkait-judul") { SectionHeader(title = "Series terkait") }
+                    item("terkait-baris") {
+                        PosterRow(
+                            items = d.related.map { it.asAnime() },
+                            loading = false,
+                            onClick = { a -> onOpen(a.id) },
+                            origin = "src-" + pack.id + "-terkait",
+                        )
                     }
                 }
             }

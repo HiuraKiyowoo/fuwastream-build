@@ -11,6 +11,8 @@
   "homePath": "/",
   "sectionMarker": "ht-section",
   "heroMarker": "",
+  "heroSection": "Populer minggu ini",
+  "relatedHeading": "terkait",
   "listSource": "index",
   "listPath": "/wp-json/wp/v2/posts?per_page=24&orderby=date&order=desc&page={page}",
   "searchPath": "/wp-json/wp/v2/search?search={query}&per_page=20&subtype=post",
