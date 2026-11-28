@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -245,7 +246,7 @@ fun SourceHomeScreen(
                                 )
                             }
                         }
-                        items(2) { baris ->
+                        repeat(2) { baris ->
                             item("kerangka-judul-$baris") {
                                 Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                                     SkeletonBox(Modifier.fillMaxWidth(0.4f).height(18.dp))
