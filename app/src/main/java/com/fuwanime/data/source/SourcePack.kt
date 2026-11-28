@@ -32,6 +32,10 @@ data class SourcePack(
     val vidRegex: String = "/play/v/([a-z0-9]+)",
     val episodeRegex: String = "-episode-(\\d+(?:\\.\\d+)?)",
     val streamRegex: String = "https?://[^\"'\\s<>]+?\\.m3u8\\?[^\"'\\s<>]*",
+    /** "rest" = daftar dari API, "index" = daftar dari kartu beranda (judul + poster sekaligus). */
+    val listSource: String = "rest",
+    /** Halaman yang kartunya memuat poster asli; dipakai untuk indeks slug->poster. */
+    val posterIndexPath: String = "/",
     /** Referer yang diminta CDN saat memutar (biasanya akar situs). */
     val streamReferer: String = "/",
 )

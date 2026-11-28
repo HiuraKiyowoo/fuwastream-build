@@ -15,5 +15,7 @@
   "vidRegex": "/play/v/([a-z0-9]+)",
   "episodeRegex": "-episode-(\\d+(?:\\.\\d+)?)",
   "streamRegex": "https?://[^\"'\\s<>]+?\\.m3u8\\?[^\"'\\s<>]*",
-  "streamReferer": "/"
+  "streamReferer": "/",
+  "posterIndexPath": "/",
+  "listSource": "index"
 }

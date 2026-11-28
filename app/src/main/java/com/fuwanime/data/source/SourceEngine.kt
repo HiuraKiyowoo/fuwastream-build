@@ -43,13 +43,69 @@ class SourceEngine(
         }
     }
 
-    /** Daftar terbaru. WordPress REST (`slug` + `title.rendered`) atau array hasil pencarian (`url`). */
-    fun list(page: Int = 1): List<SourceItem> =
-        parseItems(get(pack.listPath.replace("{page}", page.toString())))
+    /**
+     * Kartu beranda: judul + poster + slug sekaligus. REST situs ini berisi episode
+     * (`...-episode-4`) sedangkan kartu beranda berisi seri, jadi daftar diambil dari sini.
+     */
+    private fun indexCards(): List<SourceItem> {
+        val html = runCatching { get(pack.posterIndexPath) }.getOrNull() ?: return emptyList()
+        val out = LinkedHashMap<String, SourceItem>()
+        val reHref = Regex("href=\"(https?://[^\"]+/[^\"#]*/)\"")
+        val reImg = Regex("<img[^>]*src=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+        val reJudul = Regex(
+            "<h[23][^>]*class=\"[^\"]*title[^\"]*\"[^>]*>(.*?)</h[23]>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        )
+        val reAlt = Regex("alt=\"([^\"]+)\"")
+        for (blok in html.split("<article", ignoreCase = true).drop(1)) {
+            // href pertama di kartu adalah ikon svg (#i-eye) -> wajib href absolut.
+            val href = reHref.find(blok)?.groupValues?.get(1) ?: continue
+            val img = reImg.find(blok)?.groupValues?.get(1) ?: continue
+            if (img.contains("fav.webp")) continue
+            val slug = href.trimEnd('/').substringAfterLast('/')
+            if (slug.isBlank()) continue
+            val judul = (reJudul.find(blok)?.groupValues?.get(1)
+                ?.replace(Regex("<[^>]+>"), "")?.trim()
+                ?: reAlt.find(blok)?.groupValues?.get(1).orEmpty())
+            if (!out.containsKey(slug)) {
+                out[slug] = SourceItem(
+                    slug = slug,
+                    title = decode(judul).ifBlank { slug.replace('-', ' ') },
+                    poster = if (img.startsWith("http")) img else abs(img),
+                )
+            }
+        }
+        return out.values.toList()
+    }
+
+    /** Indeks slug -> poster, untuk melengkapi hasil pencarian. */
+    private fun posterIndex(): Map<String, String> =
+        runCatching { indexCards().associate { it.slug to it.poster } }.getOrDefault(emptyMap())
+
+    /** `judul-episode-4` -> `judul` supaya hasil pencarian tidak berisi episode kembar. */
+    private fun seriesSlug(slug: String): String =
+        slug.replace(Regex("-episode-\\d+$"), "")
+
+    /** Daftar terbaru. "index" = kartu beranda (seri + poster), "rest" = API. */
+    fun list(page: Int = 1): List<SourceItem> {
+        if (pack.listSource == "index") {
+            val kartu = indexCards()
+            if (kartu.isNotEmpty()) return if (page <= 1) kartu else emptyList()
+        }
+        val items = parseItems(get(pack.listPath.replace("{page}", page.toString())))
+        val poster = posterIndex()
+        return items.map {
+            if (it.poster.isBlank()) it.copy(poster = poster[it.slug].orEmpty()) else it
+        }
+    }
 
     fun search(query: String): List<SourceItem> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val poster = posterIndex()
         return parseItems(get(pack.searchPath.replace("{query}", q)))
+            .map { it.copy(slug = seriesSlug(it.slug)) }
+            .distinctBy { it.slug }
+            .map { if (it.poster.isBlank()) it.copy(poster = poster[it.slug].orEmpty()) else it }
     }
 
     private fun parseItems(body: String): List<SourceItem> {
@@ -94,7 +150,8 @@ class SourceEngine(
         val title = meta(html, "og:title").ifBlank {
             Regex("<title>([^<]*)</title>", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1).orEmpty()
         }.trim()
-        val poster = meta(html, "og:image")
+        val poster = meta(html, "og:image").takeUnless { it.contains("fav.webp") }
+            ?: runCatching { posterIndex()[slug] }.getOrNull().orEmpty()
         val synopsis = meta(html, "og:description").ifBlank { meta(html, "description") }
         val vid = Regex(pack.vidRegex).find(html)?.groupValues?.get(1).orEmpty()
 
