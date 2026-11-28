@@ -3,7 +3,7 @@ package com.fuwanime.data.source
 import android.content.Context
 import com.squareup.moshi.Moshi
 
-/** Memuat paket sumber yang dibundel di `assets/sources/*.json` (nantinya juga dari repo GitHub). */
+/** Memuat paket sumber yang dibundel di folder `assets/sources` (nantinya juga dari repo GitHub). */
 class SourceRegistry(private val context: Context) {
 
     private val adapter = Moshi.Builder().build().adapter(SourcePack::class.java)
