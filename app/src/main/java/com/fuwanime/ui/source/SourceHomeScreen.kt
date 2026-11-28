@@ -200,7 +200,7 @@ fun SourceHomeScreen(
                         }
                     }
                 }
-                if (!loading && error == null && (isi?.sections?.isEmpty() ?? true)) {
+                if (!loading && error == null && isi?.sections.isNullOrEmpty()) {
                     item("kosong") {
                         Text(
                             "Belum ada yang bisa ditampilkan dari ${pack.name}.",
