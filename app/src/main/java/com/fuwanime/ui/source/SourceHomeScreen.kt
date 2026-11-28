@@ -413,6 +413,40 @@ fun SourceDetailScreen(
             ) {
                 item("kepala") { DetailHeader(d, posterAwal.ifBlank { d.poster }, (d.tags + tagKartu).distinct()) }
 
+                // Tombol utama tepat di bawah header, seperti layar Anime ("Lanjut EP 8").
+                item("cta") {
+                    Button(
+                        onClick = { onPlay(d.items.first(), d.title) },
+                        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                    ) {
+                        Text(
+                            if (d.items.size > 1) "Putar ${d.items.first().label}" else d.items.first().label,
+                        )
+                    }
+                }
+
+                val genre = genreList(d, tagKartu)
+                if (genre.isNotEmpty()) {
+                    item("genre") {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        ) {
+                            genre.forEach { g ->
+                                Text(
+                                    g,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (d.synopsis.isNotBlank()) {
                     item("sinopsis") {
                         Text(
@@ -423,6 +457,9 @@ fun SourceDetailScreen(
                         )
                     }
                 }
+
+                // Panel info bergaya InfoGrid Anime: Surface tonal + baris label/nilai.
+                item("info") { InfoGridSource(d) }
 
                 if (d.related.isNotEmpty()) {
                     item("terkait-judul") { SectionHeader(title = "Series terkait") }
@@ -437,21 +474,6 @@ fun SourceDetailScreen(
                 }
 
                 if (d.items.size > 1) {
-                    item("cta") {
-                        Button(
-                            onClick = { onPlay(d.items.first(), d.title) },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                        ) { Text("Putar ${d.items.first().label}") }
-                    }
-                }
-                if (d.items.size == 1) {
-                    item("putar") {
-                        Button(
-                            onClick = { onPlay(d.items.first(), d.title) },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                        ) { Text(d.items.first().label) }
-                    }
-                } else {
                     item("label") { SectionHeader(title = pack.itemLabel) }
                     items(d.items, key = { it.slug }) { ep ->
                         EpisodeRowSource(posterAwal.ifBlank { d.poster }, ep, d.title) { onPlay(ep, d.title) }
@@ -469,8 +491,6 @@ fun SourceDetailScreen(
 @Composable
 private fun DetailHeader(d: SourceDetail, poster: String = d.poster, tags: List<String> = d.tags) {
     val bg = MaterialTheme.colorScheme.background
-    val genreList = (d.chips.filter { it.label == "Genre" }.map { it.value } +
-        tags.filter { it.any { c -> c.isLetter() } }).distinct().take(6)
     Box(Modifier.fillMaxWidth()) {
         if (poster.isNotBlank()) {
             NetImage(
@@ -518,23 +538,6 @@ private fun DetailHeader(d: SourceDetail, poster: String = d.poster, tags: List<
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 6.dp),
                 )
-                if (genreList.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(top = 8.dp),
-                    ) {
-                        genreList.forEach { tag ->
-                            Text(
-                                tag,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -566,6 +569,45 @@ private fun EpisodeRowSource(poster: String, ep: SourceEpisode, judulSeri: Strin
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+/** Genre untuk baris pil: chip Genre + label kartu yang benar-benar kata. */
+private fun genreList(d: SourceDetail, tagKartu: List<String>): List<String> =
+    (d.chips.filter { it.label == "Genre" }.map { it.value } +
+        tagKartu.filter { it.any { c -> c.isLetter() } })
+        .map { it.trim() }
+        .filter { it.isNotBlank() && it.length < 24 }
+        .distinct()
+        .take(8)
+
+/** Panel info ringkas bergaya InfoGrid Anime. */
+@Composable
+private fun InfoGridSource(d: SourceDetail) {
+    val baris = ArrayList<Pair<String, String>>()
+    d.chips.firstOrNull { it.label == "Status" }?.let { baris += "Status" to it.value }
+    d.chips.firstOrNull { it.label == "Episode" }?.let { baris += "Total episode" to "${it.value} EP" }
+    d.chips.firstOrNull { it.label == "Rilis" }?.let { baris += "Mulai tayang" to it.value }
+    d.tags.firstOrNull { it.equals("TV", true) || it.equals("JAV", true) }?.let { baris += "Tipe" to it }
+    if (baris.isEmpty()) return
+    androidx.compose.material3.Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            baris.forEach { (k, v) ->
+                Row {
+                    Text(
+                        k,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(110.dp),
+                    )
+                    Text(v, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }
