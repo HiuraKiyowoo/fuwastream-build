@@ -312,6 +312,14 @@ class HomeViewModel(
     val matureContent: StateFlow<Boolean> = settingsStore.matureContent
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    /** Kategori beranda terakhir ("anime" atau id paket sumber), supaya pilihan bertahan setelah app ditutup. */
+    val homeSource: StateFlow<String> = settingsStore.homeSource
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "anime")
+
+    fun setHomeSource(id: String) {
+        viewModelScope.launch { settingsStore.setHomeSource(id) }
+    }
+
     fun refresh() {
         load(refreshing = true)
         loadMangaReleases()

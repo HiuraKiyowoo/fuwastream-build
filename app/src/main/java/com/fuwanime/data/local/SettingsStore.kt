@@ -98,6 +98,8 @@ internal object Keys {
     val mangaAutoScroll = booleanPreferencesKey("manga_auto_scroll")
     val mangaKeepScreenOn = booleanPreferencesKey("manga_keep_screen_on")
     val mangaMature = booleanPreferencesKey("manga_mature")
+    /** Kategori beranda terakhir: "anime" atau id paket sumber (mis. "hentaicop"). */
+    val homeSource = stringPreferencesKey("home_source")
     val backupTreeUri = stringPreferencesKey("backup_tree_uri")
     val backupAuto = booleanPreferencesKey("backup_auto")
     val backupLastMs = longPreferencesKey("backup_last_ms")
@@ -237,6 +239,10 @@ class SettingsStore(private val context: Context) {
      * their preference; it now also controls explicit anime genres (Ecchi/Erotica/Hentai).
      */
     val matureContent: Flow<Boolean> = context.dataStore.data.map { it[Keys.mangaMature] ?: false }
+
+    /** Kategori beranda yang terakhir dipilih; "anime" = beranda bawaan. */
+    val homeSource: Flow<String> = context.dataStore.data.map { it[Keys.homeSource] ?: "anime" }
+    suspend fun setHomeSource(id: String) = context.dataStore.edit { it[Keys.homeSource] = id }
     suspend fun setMatureContent(enabled: Boolean) = context.dataStore.edit { it[Keys.mangaMature] = enabled }
 
     /** Compat alias used by existing manga UI. */

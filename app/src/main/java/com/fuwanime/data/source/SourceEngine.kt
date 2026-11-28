@@ -16,6 +16,11 @@ class SourceEngine(
     private val client: OkHttpClient = defaultClient(),
 ) {
 
+    /** Pesan terakhir saat stream gagal diambil — ditampilkan di layar pemutar. */
+    @Volatile
+    var pesanGagal: String? = null
+        private set
+
     private val ua = pack.headers["User-Agent"] ?: USER_AGENT
     private val acceptLanguage = pack.headers["Accept-Language"] ?: "id-ID,id;q=0.9,en;q=0.8"
 
@@ -30,7 +35,6 @@ class SourceEngine(
             // Resep yang terbukti: tanpa header ini halaman player membalas 403 "Fake Referer terdeteksi".
             b.header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
             b.header("Accept-Language", acceptLanguage)
-            b.header("Accept-Encoding", "gzip, deflate")
             b.header("Cache-Control", "no-cache")
             b.header("Pragma", "no-cache")
             b.header("sec-ch-ua", "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"Google Chrome\";v=\"120\"")
@@ -256,13 +260,29 @@ class SourceEngine(
 
     /** URL stream + header untuk pemutar. `null` kalau halaman player tidak memuat stream. */
     fun streamUrl(episodeSlug: String): Pair<String, Map<String, String>>? {
+        pesanGagal = null
         val detailPath = pack.detailPath.replace("{slug}", episodeSlug)
-        val halaman = decode(get(detailPath))
-        val vid = vidDari(halaman) ?: return null
-        val playerHtml = decode(
-            get(pack.playPath.replace("{vid}", vid), referer = detailPath, playerHeaders = true),
-        )
-        val stream = Regex(pack.streamRegex).find(playerHtml.replace("\\/", "/"))?.value ?: return null
+        val halaman = runCatching { decode(get(detailPath)) }.onFailure {
+            pesanGagal = "halaman episode: ${it.message}"
+        }.getOrNull() ?: return null
+        val vid = vidDari(halaman)
+        if (vid == null) {
+            pesanGagal = "id pemutar tidak ditemukan di halaman episode"
+            return null
+        }
+        val html = runCatching {
+            decode(get(pack.playPath.replace("{vid}", vid), referer = detailPath, playerHeaders = true))
+        }.onFailure { pesanGagal = "halaman pemutar: ${it.message}" }.getOrNull() ?: return null
+
+        // Entitas HTML (&#038;) wajib sudah didekode; kalau tidak, token ikut rusak dan CDN balas 403.
+        val bersih = html.replace("\\/", "/").replace("\u0026", "&")
+        val ketat = Regex(pack.streamRegex).find(bersih)?.value
+        val longgar = Regex("https?://[^\"'\\s<>]+?\\.m3u8[^\"'\\s<>]*").find(bersih)?.value
+        val stream = ketat ?: longgar
+        if (stream == null) {
+            pesanGagal = "URL m3u8 tidak ada di halaman pemutar (${bersih.length} byte)"
+            return null
+        }
         return stream to streamHeaders()
     }
 

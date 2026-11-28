@@ -183,6 +183,18 @@ fun HomeRoute(
     LaunchedEffect(Unit) { vm.onOpened() }
     val switch = remember { SourceSwitchState() }
     val mature by vm.matureContent.collectAsStateWithLifecycle()
+    val sumberId by vm.homeSource.collectAsStateWithLifecycle()
+    // Dua list state terpisah: posisi scroll Anime dan kategori lain tidak saling ganggu.
+    val animeList = rememberLazyListState()
+    val sourceList = rememberLazyListState()
+    LaunchedEffect(sumberId, mature) {
+        switch.hentai = mature && sumberId != "anime"
+    }
+    LaunchedEffect(switch.hentai) {
+        if (switch.hentai != (sumberId != "anime")) {
+            vm.setHomeSource(if (switch.hentai) (packs.firstOrNull()?.id ?: "anime") else "anime")
+        }
+    }
     val context = LocalContext.current
     val packs = remember { SourceRegistry(context).bundled() }
     val snackbar = remember { SnackbarHostState() }
@@ -194,8 +206,21 @@ fun HomeRoute(
     )
     Box(Modifier.fillMaxSize()) {
         val paket = if (mature) packs.firstOrNull() else null
-        if (switch.hentai && paket != null) {
-            SourceHomeScreen(paket, switch, Modifier.fillMaxSize())
+        val kategori = if (switch.hentai && paket != null) "sumber" else "anime"
+        androidx.compose.animation.Crossfade(
+            targetState = kategori,
+            animationSpec = androidx.compose.animation.core.tween(220),
+            label = "kategori",
+        ) { k ->
+        if (k == "sumber" && paket != null) {
+            SourceHomeScreen(
+                pack = paket,
+                switch = switch,
+                listState = sourceList,
+                onSearch = onSearch,
+                onSettings = onSettings,
+                modifier = Modifier.fillMaxSize(),
+            )
         } else HomeScreen(
             state = state,
             favoriteIds = favoriteIds,
@@ -218,10 +243,16 @@ fun HomeRoute(
             onSchedule = onSchedule,
             onExplore = onExplore,
             switch = switch,
+            listState = animeList,
         )
+        }
         SourceSwitchSlot(
             state = switch,
             packs = if (mature) packs else emptyList(),
+            onChange = { hentai ->
+                switch.hentai = hentai
+                vm.setHomeSource(if (hentai) (packs.firstOrNull()?.id ?: "anime") else "anime")
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = LocalNavBarPadding.current + 12.dp),
@@ -257,8 +288,9 @@ private fun HomeScreen(
     onSchedule: () -> Unit,
     onExplore: (String?) -> Unit,
     switch: SourceSwitchState,
+    listState: androidx.compose.foundation.lazy.LazyListState,
 ) {
-    val listState = rememberLazyListState()
+    // listState dioper dari HomeRoute supaya posisi scroll tiap kategori terpisah dan bertahan.
     val feed = state.feed
 
     // Pemilih sumber: sembunyikan saat menurun, munculkan saat menaik, dan selalu muncul di paling atas.
@@ -688,7 +720,7 @@ private fun Section(
 
 /** Floating M3 top bar: transparent over the surface at rest, tonal surfaceContainer once scrolled. */
 @Composable
-private fun HomeTopBar(solid: Boolean, syncing: Boolean, onSearch: () -> Unit, onSettings: () -> Unit) {
+fun HomeTopBar(solid: Boolean, syncing: Boolean, onSearch: () -> Unit, onSettings: () -> Unit) {
     val bg by animateColorAsState(
         if (solid) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
         tween(Motion.Medium, easing = Motion.Emphasized),

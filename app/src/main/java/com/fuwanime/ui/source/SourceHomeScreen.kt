@@ -75,6 +75,7 @@ import com.fuwanime.ui.components.NetImage
 import com.fuwanime.ui.components.PosterRow
 import com.fuwanime.ui.components.SectionHeader
 import com.fuwanime.ui.home.HeroPager
+import com.fuwanime.ui.home.HomeTopBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -86,6 +87,8 @@ private data class Play(
     val headers: Map<String, String> = emptyMap(),
     val web: String? = null,
     val judul: String = "",
+    /** Alasan stream gagal diambil, ditampilkan di layar pemutar. */
+    val catatan: String? = null,
 )
 
 /**
@@ -99,11 +102,13 @@ private data class Play(
 fun SourceHomeScreen(
     pack: SourcePack,
     switch: SourceSwitchState,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    onSearch: () -> Unit = {},
+    onSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val engine = remember(pack.id) { SourceEngine(pack) }
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
 
     var home by remember { mutableStateOf<SourceHome?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -141,8 +146,16 @@ fun SourceHomeScreen(
         scope.launch {
             val hasil = withContext(Dispatchers.IO) {
                 val stream = runCatching { engine.streamUrl(ep.slug) }.getOrNull()
-                if (stream != null) Play(stream.first, stream.second, judul = judul)
-                else Play(null, web = runCatching { engine.playPage(ep.slug) }.getOrNull(), judul = judul)
+                if (stream != null) {
+                    Play(stream.first, stream.second, judul = judul)
+                } else {
+                    Play(
+                        url = null,
+                        web = runCatching { engine.playPage(ep.slug) }.getOrNull(),
+                        judul = judul,
+                        catatan = engine.pesanGagal,
+                    )
+                }
             }
             play = hasil
         }
@@ -172,10 +185,14 @@ fun SourceHomeScreen(
                         onBack = { bukaSlug = null },
                         onPlay = { ep, judul -> putar(ep, judul) },
                         onOpen = { bukaSlug = it },
+                        onSearch = onSearch,
+                        onSettings = onSettings,
                     )
                 }
 
-                else -> LazyColumn(
+                else -> Column(Modifier.fillMaxSize()) {
+                HomeTopBar(solid = false, syncing = false, onSearch = onSearch, onSettings = onSettings)
+                LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().nestedScroll(nested),
                     contentPadding = PaddingValues(bottom = 96.dp),
@@ -239,6 +256,7 @@ fun SourceHomeScreen(
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -257,6 +275,8 @@ fun SourceDetailScreen(
     onBack: () -> Unit,
     onPlay: (SourceEpisode, String) -> Unit,
     onOpen: (String) -> Unit,
+    onSearch: () -> Unit = {},
+    onSettings: () -> Unit = {},
 ) {
     var detail by remember(slug) { mutableStateOf<SourceDetail?>(null) }
     var loading by remember(slug) { mutableStateOf(true) }
@@ -272,6 +292,32 @@ fun SourceDetailScreen(
     }
 
     val d = detail
+    Column(Modifier.fillMaxSize()) {
+        // Bar atas sama seperti layar Anime: merek + cari + setelan, dengan tombol kembali.
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onBack) { Text("‹") }
+            Text(
+                "Kahoon",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            androidx.compose.material3.IconButton(onClick = onSearch) {
+                androidx.compose.material3.Icon(
+                    androidx.compose.material.icons.Icons.Rounded.Search,
+                    contentDescription = "Cari",
+                )
+            }
+            androidx.compose.material3.IconButton(onClick = onSettings) {
+                androidx.compose.material3.Icon(
+                    androidx.compose.material.icons.Icons.Rounded.Settings,
+                    contentDescription = "Setelan",
+                )
+            }
+        }
     Box(Modifier.fillMaxSize()) {
         when {
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -326,6 +372,7 @@ fun SourceDetailScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -456,7 +503,18 @@ private fun SourcePlayer(play: Play, onBack: () -> Unit) {
             pakaiWeb && play.web != null -> WebPlayer(play.web)
             play.url != null -> ExoPlayerBox(play) { if (play.web != null) pakaiWeb = true }
             else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Stream tidak tersedia", color = Color.White)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Stream tidak tersedia", color = Color.White)
+                    if (!play.catatan.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            play.catatan!!,
+                            color = Color.White.copy(alpha = 0.75f),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 24.dp),
+                        )
+                    }
+                }
             }
         }
         // Bar atas bergaya pemutar Anime: gradien + kembali + judul.

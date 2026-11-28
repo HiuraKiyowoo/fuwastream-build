@@ -40,6 +40,7 @@ fun SourceSwitchBar(
     state: SourceSwitchState,
     packs: List<SourcePack>,
     modifier: Modifier = Modifier,
+    onChange: (Boolean) -> Unit = {},
 ) {
     val labels = listOf("Anime") + packs.map { it.name }
     val selected = if (state.hentai) 1 else 0
@@ -60,7 +61,7 @@ fun SourceSwitchBar(
                         else androidx.compose.ui.graphics.Color.Transparent,
                     )
                     .clickable(enabled = !active) {
-                        state.hentai = i == 1
+                        onChange(i == 1)
                         state.visible = true
                     }
                     .padding(horizontal = 18.dp, vertical = 8.dp),
@@ -83,6 +84,7 @@ fun SourceSwitchSlot(
     state: SourceSwitchState,
     packs: List<SourcePack>,
     modifier: Modifier = Modifier,
+    onChange: (Boolean) -> Unit = {},
 ) {
     // Panggil overload unscoped: di dalam Row, AnimatedVisibility milik RowScope bikin salah overload.
     androidx.compose.animation.AnimatedVisibility(
@@ -91,6 +93,6 @@ fun SourceSwitchSlot(
         enter = fadeIn() + slideInVertically { it / 2 },
         exit = fadeOut() + slideOutVertically { it / 2 },
     ) {
-        SourceSwitchBar(state, packs)
+        SourceSwitchBar(state, packs, onChange = onChange)
     }
 }
