@@ -22,7 +22,9 @@ class SourceRegistry(private val context: Context) {
     /** Sumber dengan `apiBase` memakai API JSON; sisanya scraping HTML. */
     fun gerbang(pack: SourcePack): SourceGateway {
         val dir = java.io.File(context.cacheDir, "sumber-${pack.id}")
-        return if (pack.apiBase.isNotBlank()) ChopperApi(pack, dir) else SourceEngine(pack, dir)
+        val html = SourceEngine(pack, dir)
+        // API dulu; kalau bermasalah, scraping HTML jadi jaring pengaman (tidak boleh crash/kosong).
+        return if (pack.apiBase.isNotBlank()) GerbangCadangan(ChopperApi(pack, dir), html) else html
     }
 
     fun engine(id: String): SourceGateway? = pack(id)?.let { gerbang(it) }

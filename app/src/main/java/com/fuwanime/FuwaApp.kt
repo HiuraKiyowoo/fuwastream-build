@@ -201,6 +201,7 @@ class FuwaApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        catatCrash()
         container = AppContainer(this)
         EpisodeNotifyWorker.schedule(this)
         ReleaseNotifyWorker.schedule(this)
@@ -208,6 +209,28 @@ class FuwaApp : Application(), SingletonImageLoader.Factory {
         container.appScope.launch {
             val backup = container.settingsStore.backup.first()
             if (backup.treeUri != null && backup.auto) BackupWorker.schedule(this@FuwaApp)
+        }
+    }
+
+    /**
+     * Penangkap crash: menulis stack trace ke berkas di penyimpanan aplikasi supaya bisa dikirim
+     * balik tanpa perlu logcat. Lokasi: Android/data/<paket>/files/crash.txt
+     */
+    private fun catatCrash() {
+        val lama = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val berkas = java.io.File(getExternalFilesDir(null) ?: filesDir, "crash.txt")
+                berkas.appendText(
+                    buildString {
+                        appendLine("=== ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} ===")
+                        appendLine("thread: ${thread.name}")
+                        appendLine(error.stackTraceToString())
+                        appendLine()
+                    },
+                )
+            }
+            lama?.uncaughtException(thread, error)
         }
     }
 
