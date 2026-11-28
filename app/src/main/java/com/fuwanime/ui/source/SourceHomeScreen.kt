@@ -132,7 +132,8 @@ fun SourceHomeScreen(
     onLayar: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val engine: SourceGateway = remember(pack.id) { SourceRegistry(LocalContext.current).gerbang(pack) }
+    val konteks = LocalContext.current
+    val engine: SourceGateway = remember(pack.id) { SourceRegistry(konteks).gerbang(pack) }
     val scope = rememberCoroutineScope()
 
     var home by remember { mutableStateOf<SourceHome?>(null) }

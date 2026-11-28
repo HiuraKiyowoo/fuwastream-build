@@ -179,7 +179,7 @@ class SourceEngine(
             if (slug.isBlank()) continue
             val judul = stripTags(o.optJSONObject("title")?.optString("rendered").orEmpty())
                 .ifBlank { o.optString("title").ifBlank { slug.replace('-', ' ') } }
-            out += SourceItem(slug, decode(judul))
+            out += SourceItem(id = slug, slug = slug, title = decode(judul))
         }
         return out
     }
