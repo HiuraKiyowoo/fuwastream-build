@@ -132,7 +132,7 @@ class SourceEngine(
     private fun decode(s: String): String = s
         .replace("&#038;", "&").replace("&#38;", "&")
         .replace("&amp;", "&").replace("&#8217;", "’").replace("&#8211;", "–")
-        .replace("&quot;", "\"").replace("\/", "/")
+        .replace("&quot;", "\"").replace("\\/", "/")
 
     /**
      * URL stream langsung (HLS/MP4 bertanda tangan). Ambil halaman player, dekode entitas HTML

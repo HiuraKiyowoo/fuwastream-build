@@ -114,6 +114,7 @@ import com.fuwanime.ui.source.SourceHomeScreen
 import com.fuwanime.data.source.SourceRegistry
 import com.fuwanime.data.source.SourcePack
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
