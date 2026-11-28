@@ -15,11 +15,11 @@ class SourceEngine(
     private val pack: SourcePack,
     cacheDir: java.io.File? = null,
     private val client: OkHttpClient = defaultClient(cacheDir),
-) {
+) : SourceGateway {
 
     /** Pesan terakhir saat stream gagal diambil — ditampilkan di layar pemutar. */
     @Volatile
-    var pesanGagal: String? = null
+    override var pesanGagal: String? = null
         private set
 
     private val ua = pack.headers["User-Agent"] ?: USER_AGENT
@@ -57,7 +57,7 @@ class SourceEngine(
     // ------------------------------------------------------------- beranda
 
     /** Beranda: hero (kalau ada) + section sesuai urutan situs. */
-    fun home(): SourceHome {
+    override fun home(): SourceHome {
         SourceCache.beranda(pack.id)?.let { return it }
         val hasil = homeJaringan()
         if (hasil.sections.isNotEmpty() || hasil.hero.isNotEmpty()) SourceCache.simpanBeranda(pack.id, hasil)
@@ -150,7 +150,7 @@ class SourceEngine(
         return restItems(get(pack.listPath.replace("{page}", page.toString())))
     }
 
-    fun search(query: String): List<SourceItem> {
+    override fun search(query: String): List<SourceItem> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
         val hasil = runCatching { restItems(get(pack.searchPath.replace("{query}", q))) }
             .getOrDefault(emptyList())
@@ -190,7 +190,7 @@ class SourceEngine(
      * Detail satu judul. Satu bentuk untuk semua kategori:
      * chip metadata + daftar item (episode / chapter / satu tombol putar).
      */
-    fun detail(slug: String): SourceDetail {
+    override fun detail(slug: String): SourceDetail {
         // Kartu "baru ditambahkan" berisi postingan episode (...-episode-8); detail harus memakai slug seri.
         val seri = seriesSlug(slug)
         val kunci = "${pack.id}|$seri"
@@ -248,10 +248,10 @@ class SourceEngine(
 
         val items: List<SourceEpisode> = if (jumlah > 1) {
             (jumlah downTo 1).map { n ->
-                SourceEpisode("$slug-episode-$n", "${pack.itemLabel} $n", n.toFloat())
+                SourceEpisode(id = "$slug-episode-$n", slug = "$slug-episode-$n", label = "${pack.itemLabel} $n", number = n.toFloat())
             }
         } else {
-            listOf(SourceEpisode(slug, pack.singleLabel, 1f, direct = true))
+            listOf(SourceEpisode(id = slug, slug = slug, label = pack.singleLabel, number = 1f, direct = true))
         }
 
         return SourceDetail(
@@ -285,7 +285,7 @@ class SourceEngine(
     // ---------------------------------------------------------------- putar
 
     /** URL stream + header untuk pemutar. `null` kalau halaman player tidak memuat stream. */
-    fun streamUrl(episodeSlug: String): Pair<String, Map<String, String>>? {
+    override fun streamUrl(episodeSlug: String): Pair<String, Map<String, String>>? {
         pesanGagal = null
         val detailPath = pack.detailPath.replace("{slug}", episodeSlug)
         val halaman = runCatching { decode(get(detailPath)) }.onFailure {
@@ -313,14 +313,14 @@ class SourceEngine(
     }
 
     /** Halaman player (mode WebView kalau CDN menolak permintaan aplikasi). */
-    fun playPage(episodeSlug: String): String? {
+    override fun playPage(episodeSlug: String): String? {
         val halaman = decode(get(pack.detailPath.replace("{slug}", episodeSlug)))
         val vid = vidDari(halaman) ?: return null
         return abs(pack.playPath.replace("{vid}", vid))
     }
 
     /** Header yang dibutuhkan CDN saat memutar. */
-    fun streamHeaders(): Map<String, String> = mapOf(
+    override fun streamHeaders(): Map<String, String> = mapOf(
         "User-Agent" to ua,
         "Referer" to abs(pack.streamReferer),
         "Origin" to pack.base.trimEnd('/'),

@@ -19,6 +19,11 @@ class SourceRegistry(private val context: Context) {
 
     fun pack(id: String): SourcePack? = bundled().firstOrNull { it.id == id }
 
-    fun engine(id: String): SourceEngine? =
-        pack(id)?.let { SourceEngine(it, java.io.File(context.cacheDir, "sumber-$id")) }
+    /** Sumber dengan `apiBase` memakai API JSON; sisanya scraping HTML. */
+    fun gerbang(pack: SourcePack): SourceGateway {
+        val dir = java.io.File(context.cacheDir, "sumber-${pack.id}")
+        return if (pack.apiBase.isNotBlank()) ChopperApi(pack, dir) else SourceEngine(pack, dir)
+    }
+
+    fun engine(id: String): SourceGateway? = pack(id)?.let { gerbang(it) }
 }

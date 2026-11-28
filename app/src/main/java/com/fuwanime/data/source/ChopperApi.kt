@@ -1,0 +1,237 @@
+package com.fuwanime.data.source
+
+import okhttp3.OkHttpClient
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Klien API resmi aplikasi sumber (endpoint `/api/v1/...`): beranda bersection, detail per jenis
+ * (anime/jav/comic), dan playback yang langsung memberi URL HLS. Jauh lebih stabil daripada
+ * scraping HTML, dan menyediakan angka tayangan yang tidak ada di halaman web.
+ */
+class ChopperApi(
+    private val pack: SourcePack,
+    cacheDir: java.io.File? = null,
+) : SourceGateway {
+
+    private val akar = pack.apiBase.trimEnd('/')
+    private val klien: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .apply {
+            if (cacheDir != null) cache(java.io.File(cacheDir, "api"), 24L * 1024 * 1024)
+        }
+        .build()
+
+    @Volatile
+    override var pesanGagal: String? = null
+        private set
+
+    private fun get(jalur: String, kueri: String = ""): JSONObject {
+        val url = akar + jalur + kueri
+        val req = okhttp3.Request.Builder().url(url).get()
+            .header("Accept", "application/json")
+            .header("User-Agent", pack.headers["User-Agent"] ?: "okhttp/4.12.0")
+            .build()
+        klien.newCall(req).execute().use { r ->
+            val isi = r.body?.string().orEmpty()
+            if (!r.isSuccessful) error("Sumber ${pack.name}: HTTP ${r.code} untuk $jalur")
+            return JSONObject(isi)
+        }
+    }
+
+    private fun data(o: JSONObject): JSONObject = o.optJSONObject("data") ?: JSONObject()
+
+    // ------------------------------------------------------------- beranda
+
+    override fun home(): SourceHome {
+        SourceCache.beranda(pack.id)?.let { return it }
+        val d = data(get("/home"))
+
+        val hero = ArrayList<SourceItem>()
+        d.optJSONArray("hero")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { hero += item(it) }
+        }
+
+        val sections = ArrayList<SourceSection>()
+        var heroDariSection: List<SourceItem> = emptyList()
+        val kunciHero = pack.heroSection.trim().lowercase()
+        d.optJSONArray("sections")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val s = arr.optJSONObject(i) ?: continue
+                val judul = s.optString("title").ifBlank { s.optString("id") }
+                val items = ArrayList<SourceItem>()
+                s.optJSONArray("items")?.let { it2 ->
+                    for (j in 0 until it2.length()) it2.optJSONObject(j)?.let { items += item(it) }
+                }
+                if (items.isEmpty()) continue
+                val id = s.optString("id")
+                if (hero.isEmpty() && (kunciHero.isEmpty() || judul.lowercase().contains(kunciHero))) {
+                    // Section populer dipakai sebagai hero, tidak diulang di daftar.
+                    if (id == "popular" || (kunciHero.isNotEmpty() && judul.lowercase().contains(kunciHero))) {
+                        heroDariSection = items
+                        continue
+                    }
+                }
+                sections += SourceSection(judul, items)
+            }
+        }
+        val hasil = SourceHome(if (hero.isNotEmpty()) hero else heroDariSection, sections)
+        SourceCache.simpanBeranda(pack.id, hasil)
+        return hasil
+    }
+
+    private fun item(o: JSONObject): SourceItem {
+        val badges = ArrayList<String>()
+        o.optJSONArray("badges")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.optString("label")?.takeIf { it.isNotBlank() }?.let { badges += it }
+            }
+        }
+        return SourceItem(
+            id = o.optString("id"),
+            slug = o.optString("slug"),
+            title = o.optString("title"),
+            poster = o.optString("poster"),
+            subtitle = o.optString("subtitle").let { if (it == "null") "" else it },
+            views = o.optString("views").toLongOrNull() ?: o.optLong("views", 0),
+            tags = badges.distinct(),
+        )
+    }
+
+    // --------------------------------------------------------------- detail
+
+    override fun detail(kunci: String): SourceDetail {
+        val cacheKey = "${pack.id}|api|$kunci"
+        SourceCache.detail(cacheKey)?.let { return it }
+
+        // Jenis diketahui dari daftar beranda (anime/jav/comic); fallback: coba berurutan.
+        val jenis = jenisDari(kunci)
+        val d = data(get("/$jenis/$kunci"))
+
+        val judul = d.optString("title").ifBlank { kunci }
+        val poster = d.optString("poster").ifBlank { d.optString("cover") }
+        val sinopsis = d.optString("synopsis").let { if (it == "null") "" else it }
+        val views = d.optString("views").toLongOrNull() ?: 0
+
+        val genre = ArrayList<String>()
+        d.optJSONArray("genres")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { genre += it }
+        }
+        val studio = ArrayList<String>()
+        d.optJSONArray("studios")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { studio += it }
+        }
+
+        val chips = ArrayList<SourceChip>()
+        genre.forEach { chips += SourceChip("Genre", it) }
+        d.optString("status").takeIf { it.isNotBlank() && it != "null" }?.let { chips += SourceChip("Status", it) }
+        d.optString("format").takeIf { it.isNotBlank() && it != "null" }?.let { chips += SourceChip("Tipe", it) }
+        d.optString("censorship").takeIf { it.isNotBlank() && it != "null" }?.let { chips += SourceChip("Sensor", it) }
+        d.optString("year").takeIf { it.isNotBlank() && it != "null" }?.let { chips += SourceChip("Rilis", it) }
+        studio.firstOrNull()?.let { chips += SourceChip("Studio", it) }
+
+        val items = ArrayList<SourceEpisode>()
+        d.optJSONArray("episodes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val e = arr.optJSONObject(i) ?: continue
+                val nomor = e.optString("number")
+                items += SourceEpisode(
+                    id = e.optString("id"),
+                    slug = e.optString("slug"),
+                    label = "Episode $nomor",
+                    number = nomor.toFloatOrNull() ?: 0f,
+                )
+            }
+        }
+        d.optJSONArray("chapters")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val c = arr.optJSONObject(i) ?: continue
+                val nomor = c.optString("number")
+                items += SourceEpisode(
+                    id = nomor,
+                    slug = nomor,
+                    label = c.optString("title").ifBlank { nomor },
+                    direct = true,
+                )
+            }
+        }
+
+        val selesai = SourceDetail(
+            slug = d.optString("slug").ifBlank { kunci },
+            title = judul,
+            poster = poster,
+            synopsis = sinopsis,
+            chips = chips.distinct(),
+            kind = if (items.size > 1) "series" else "single",
+            items = if (items.isEmpty()) listOf(SourceEpisode(id = kunci, slug = kunci, label = pack.singleLabel, direct = true)) else items,
+            tags = genre.take(4),
+            views = views,
+            studios = studio,
+            censorship = d.optString("censorship").let { if (it == "null") "" else it },
+            player = pack.player,
+        )
+        SourceCache.simpanDetail(cacheKey, selesai)
+        return selesai
+    }
+
+    /** Jenis konten untuk sebuah id: dari cache beranda, fallback "anime". */
+    private fun jenisDari(kunci: String): String {
+        val dariBeranda = SourceCache.beranda(pack.id)?.let { h ->
+            (h.hero + h.sections.flatMap { it.items }).firstOrNull { it.id == kunci }?.tags
+        }
+        val tag = dariBeranda?.firstOrNull { it.equals("JAV", true) || it.equals("Manga", true) || it.equals("Manhwa", true) || it.equals("Hentai", true) }
+        return when {
+            tag.equals("JAV", true) -> "jav"
+            tag.equals("Manga", true) || tag.equals("Manhwa", true) -> "comic"
+            else -> "anime"
+        }
+    }
+
+    // ---------------------------------------------------------------- putar
+
+    override fun streamUrl(item: String): Pair<String, Map<String, String>>? {
+        pesanGagal = null
+        val jenis = jenisDari(item)
+        val jalur = when (jenis) {
+            "jav" -> "/jav/$item/playback"
+            "comic" -> return null
+            else -> "/anime/episode/$item/playback"
+        }
+        val d = runCatching { data(get(jalur)) }.onFailure {
+            pesanGagal = "playback: ${it.message}"
+        }.getOrNull() ?: return null
+
+        val servers = d.optJSONArray("servers")
+        if (servers == null || servers.length() == 0) {
+            pesanGagal = "server tidak tersedia di balasan playback"
+            return null
+        }
+        val pilih = servers.optJSONObject(d.optInt("default_server", 0).coerceIn(0, servers.length() - 1))
+            ?: servers.optJSONObject(0)
+        val url = pilih?.optString("url").orEmpty()
+        if (url.isBlank()) {
+            pesanGagal = "URL server kosong"
+            return null
+        }
+        return url to streamHeaders()
+    }
+
+    override fun playPage(item: String): String? = null
+
+    override fun streamHeaders(): Map<String, String> = mapOf(
+        "User-Agent" to (pack.headers["User-Agent"] ?: "okhttp/4.12.0"),
+        "Accept" to "*/*",
+    )
+
+    override fun search(query: String): List<SourceItem> {
+        val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val d = data(get("/search", "?q=$q"))
+        val out = ArrayList<SourceItem>()
+        d.optJSONArray("items")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out += item(it) }
+        }
+        return out
+    }
+}

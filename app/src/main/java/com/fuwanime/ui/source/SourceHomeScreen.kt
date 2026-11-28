@@ -72,6 +72,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.fuwanime.data.Anime
 import com.fuwanime.data.source.SourceDetail
+import com.fuwanime.data.source.SourceGateway
+import com.fuwanime.data.source.SourceRegistry
 import com.fuwanime.data.source.SourceEngine
 import com.fuwanime.data.source.SourceEpisode
 import com.fuwanime.data.source.SourceHome
@@ -130,7 +132,7 @@ fun SourceHomeScreen(
     onLayar: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val engine = remember(pack.id) { SourceEngine(pack) }
+    val engine: SourceGateway = remember(pack.id) { SourceRegistry(LocalContext.current).gerbang(pack) }
     val scope = rememberCoroutineScope()
 
     var home by remember { mutableStateOf<SourceHome?>(null) }
@@ -168,13 +170,13 @@ fun SourceHomeScreen(
     val putar: (SourceEpisode, String) -> Unit = { ep, judul ->
         scope.launch {
             val hasil = withContext(Dispatchers.IO) {
-                val stream = runCatching { engine.streamUrl(ep.slug) }.getOrNull()
+                val stream = runCatching { engine.streamUrl(ep.id.ifBlank { ep.slug }) }.getOrNull()
                 if (stream != null) {
                     Play(stream.first, stream.second, judul = judul)
                 } else {
                     Play(
                         url = null,
-                        web = runCatching { engine.playPage(ep.slug) }.getOrNull(),
+                        web = runCatching { engine.playPage(ep.id.ifBlank { ep.slug }) }.getOrNull(),
                         judul = judul,
                         catatan = engine.pesanGagal,
                     )
@@ -204,7 +206,7 @@ fun SourceHomeScreen(
 
                 "detail" -> bukaSlug?.let { slug ->
                     val itemKartu = (home?.hero.orEmpty() + home?.sections.orEmpty().flatMap { it.items })
-                        .firstOrNull { it.slug == slug || slug.startsWith(it.slug) }
+                        .firstOrNull { it.id == slug || it.slug == slug || slug.startsWith(it.slug) }
                     SourceDetailScreen(
                         engine = engine,
                         pack = pack,
@@ -325,7 +327,7 @@ fun SourceHomeScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SourceDetailScreen(
-    engine: SourceEngine,
+    engine: SourceGateway,
     pack: SourcePack,
     slug: String,
     onBack: () -> Unit,
@@ -574,6 +576,13 @@ private fun EpisodeRowSource(poster: String, ep: SourceEpisode, judulSeri: Strin
     }
 }
 
+/** 141351 -> "141 rb", 1003866 -> "1 jt". */
+private fun ringkasAngka(n: Long): String = when {
+    n >= 1_000_000 -> String.format("%.1f jt", n / 1_000_000.0).replace(",0", "")
+    n >= 1_000 -> "${n / 1000} rb"
+    else -> n.toString()
+}
+
 /** Genre untuk baris pil: chip Genre + label kartu yang benar-benar kata. */
 private fun genreList(d: SourceDetail, tagKartu: List<String>): List<String> =
     (d.chips.filter { it.label == "Genre" }.map { it.value } +
@@ -616,6 +625,7 @@ private fun InfoGridSource(d: SourceDetail) {
 /** Baris meta tunggal: kategori · jumlah episode · rilis. */
 private fun metaBaris(d: SourceDetail): String {
     val bagian = ArrayList<String>()
+    if (d.views > 0) bagian += ringkasAngka(d.views) + " ditonton"
     if (d.tags.isNotEmpty()) bagian += d.tags.take(3).joinToString(" · ")
     d.chips.firstOrNull { it.label == "Status" }?.let { bagian += it.value }
     d.chips.firstOrNull { it.label == "Episode" }?.let { bagian += "${it.value} episode" }
@@ -623,7 +633,8 @@ private fun metaBaris(d: SourceDetail): String {
     return bagian.filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-private fun SourceItem.asAnime() = Anime(id = slug, title = title, poster = poster)
+private fun SourceItem.asAnime() =
+    Anime(id = id.ifBlank { slug }, title = title, poster = poster)
 
 /** Pemutar: pengalaman sama dengan Anime (judul + kembali di atas, kontrol bawaan player). */
 @Composable

@@ -11,7 +11,7 @@
   "homePath": "/",
   "sectionMarker": "ht-section",
   "heroMarker": "",
-  "heroSection": "Populer minggu ini",
+  "heroSection": "popular",
   "relatedHeading": "terkait",
   "listSource": "index",
   "listPath": "/wp-json/wp/v2/posts?per_page=24&orderby=date&order=desc&page={page}",
@@ -25,5 +25,6 @@
   "streamReferer": "/",
   "itemLabel": "Episode",
   "singleLabel": "Tonton",
-  "player": "exo"
+  "player": "exo",
+  "apiBase": "https://api.chopper.my.id/api/v1"
 }
