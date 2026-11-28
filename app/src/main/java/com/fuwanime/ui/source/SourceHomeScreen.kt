@@ -141,6 +141,7 @@ fun SourceHomeScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var bukaSlug by remember { mutableStateOf<String?>(null) }
+    var lihatSemua by remember { mutableStateOf<SourceSection?>(null) }
     var play by remember { mutableStateOf<Play?>(null) }
 
     LaunchedEffect(pack.id) {
@@ -189,13 +190,18 @@ fun SourceHomeScreen(
     }
 
     // Tombol back: pemutar -> detail, detail -> beranda. Tidak keluar aplikasi.
-    BackHandler(enabled = play != null || bukaSlug != null) {
-        if (play != null) play = null else bukaSlug = null
+    BackHandler(enabled = play != null || bukaSlug != null || lihatSemua != null) {
+        when {
+            play != null -> play = null
+            bukaSlug != null -> bukaSlug = null
+            else -> lihatSemua = null
+        }
     }
 
     val layar = when {
         play != null -> "putar"
         bukaSlug != null -> "detail"
+        lihatSemua != null -> "semua"
         else -> "beranda"
     }
 
@@ -205,6 +211,17 @@ fun SourceHomeScreen(
         Box(modifier.fillMaxSize()) {
             when (tujuan) {
                 "putar" -> play?.let { SourcePlayer(it, onBack = { play = null }) }
+
+                "semua" -> lihatSemua?.let { bagian ->
+                    SectionListScreen(
+                        judul = bagian.title,
+                        items = bagian.items,
+                        onBack = { lihatSemua = null },
+                        onOpen = { bukaSlug = it },
+                        onSearch = onSearch,
+                        onSettings = onSettings,
+                    )
+                }
 
                 "detail" -> bukaSlug?.let { slug ->
                     val itemKartu = (home?.hero.orEmpty() + home?.sections.orEmpty().flatMap { it.items })
@@ -274,12 +291,21 @@ fun SourceHomeScreen(
                         }
                     }
                     isi?.sections?.forEachIndexed { indeks, section ->
-                        item("judul-$indeks-${section.title}") { SectionHeader(title = section.title) }
+                        // Subjudul & keterangan kartu memakai data API: tayangan, episode, badge.
+                        val ket = section.items.associate { it.id.ifBlank { it.slug } to keterangan(it) }
+                        item("judul-$indeks-${section.title}") {
+                            SectionHeader(
+                                title = section.title,
+                                subtitle = jumlahKartu(section.items.size),
+                                onSeeAll = { lihatSemua = section },
+                            )
+                        }
                         item("baris-$indeks-${section.title}") {
                             PosterRow(
                                 items = section.items.map { it.asAnime() },
                                 loading = false,
                                 onClick = { a -> bukaSlug = a.id },
+                                caption = { a -> ket[a.id] },
                                 origin = "src-" + pack.id + "-" + section.title,
                             )
                         }
@@ -316,6 +342,83 @@ fun SourceHomeScreen(
                 }
                 // Bar atas menumpuk di atas daftar; HeroPager sudah punya jarak untuk status bar + bar ini.
                 HomeTopBar(solid = false, syncing = false, onSearch = onSearch, onSettings = onSettings)
+                }
+            }
+        }
+    }
+}
+
+/** Daftar penuh satu section ("Lihat semua"), tetap memakai bar atas & gaya Anime. */
+@Composable
+private fun SectionListScreen(
+    judul: String,
+    items: List<SourceItem>,
+    onBack: () -> Unit,
+    onOpen: (String) -> Unit,
+    onSearch: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onBack) { Text("‹") }
+            Text(
+                judul,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "Cari") }
+            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Setelan") }
+        }
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+                    .asPaddingValues().calculateBottomPadding() + 24.dp,
+            ),
+        ) {
+            itemsIndexed(items) { _, item ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(item.id.ifBlank { item.slug }) }
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(96.dp).height(144.dp).clip(ListCardShape)) {
+                        if (item.poster.isNotBlank()) {
+                            NetImage(item.poster, Modifier.fillMaxSize(), item.title, ContentScale.Crop)
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        keterangan(item)?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (item.tags.isNotEmpty()) {
+                            Text(
+                                item.tags.joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -578,6 +681,16 @@ private fun EpisodeRowSource(poster: String, ep: SourceEpisode, judulSeri: Strin
     }
 }
 
+/** Baris kecil di bawah poster: episode/chapter + tayangan, seperti caption Anime. */
+private fun keterangan(item: SourceItem): String? {
+    val bagian = ArrayList<String>()
+    if (item.subtitle.isNotBlank()) bagian += item.subtitle
+    if (item.views > 0) bagian += ringkasAngka(item.views) + " ×"
+    return bagian.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+private fun jumlahKartu(n: Int): String = "$n judul"
+
 /** 141351 -> "141 rb", 1003866 -> "1 jt". */
 private fun ringkasAngka(n: Long): String = when {
     n >= 1_000_000 -> String.format("%.1f jt", n / 1_000_000.0).replace(",0", "")
@@ -601,6 +714,11 @@ private fun InfoGridSource(d: SourceDetail) {
     d.chips.firstOrNull { it.label == "Status" }?.let { baris += "Status" to it.value }
     d.chips.firstOrNull { it.label == "Episode" }?.let { baris += "Total episode" to "${it.value} EP" }
     d.chips.firstOrNull { it.label == "Rilis" }?.let { baris += "Mulai tayang" to it.value }
+    d.studios.firstOrNull()?.let { baris += "Studio" to it }
+    if (d.cast.isNotEmpty()) baris += "Pemain" to d.cast.take(3).joinToString(", ")
+    if (d.code.isNotBlank()) baris += "Kode" to d.code
+    d.chips.firstOrNull { it.label == "Sensor" }?.let { baris += "Sensor" to it.value }
+    if (d.durationMin > 0) baris += "Durasi" to "${d.durationMin} mnt"
     d.tags.firstOrNull { it.equals("TV", true) || it.equals("JAV", true) }?.let { baris += "Tipe" to it }
     if (baris.isEmpty()) return
     androidx.compose.material3.Surface(

@@ -123,6 +123,10 @@ class ChopperApi(
         d.optJSONArray("genres")?.let { arr ->
             for (i in 0 until arr.length()) arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { genre += it }
         }
+        val cast = ArrayList<String>()
+        d.optJSONArray("cast")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { cast += it }
+        }
         val studio = ArrayList<String>()
         d.optJSONArray("studios")?.let { arr ->
             for (i in 0 until arr.length()) arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { studio += it }
@@ -173,11 +177,22 @@ class ChopperApi(
             tags = genre.take(4),
             views = views,
             studios = studio,
+            cast = cast,
+            code = d.optString("code").let { if (it == "null") "" else it },
+            released = d.optString("released_at").takeIf { it.length > 6 }?.let { detikKeTanggal(it) }.orEmpty(),
+            durationMin = d.optString("duration_min").toIntOrNull() ?: 0,
             censorship = d.optString("censorship").let { if (it == "null") "" else it },
             player = pack.player,
         )
         SourceCache.simpanDetail(cacheKey, selesai)
         return selesai
+    }
+
+    /** 1795777740 -> "2026-11-27" (tanggal rilis dari API berbentuk epoch detik). */
+    private fun detikKeTanggal(nilai: String): String {
+        val detik = nilai.toLongOrNull() ?: return ""
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        return fmt.format(java.util.Date(detik * 1000))
     }
 
     /** Jenis konten untuk sebuah id: dari cache beranda, fallback "anime". */
@@ -227,6 +242,8 @@ class ChopperApi(
     override fun streamHeaders(): Map<String, String> = mapOf(
         "User-Agent" to (pack.headers["User-Agent"] ?: "okhttp/4.12.0"),
         "Accept" to "*/*",
+        // Tanpa Referer situs, CDN membalas 403 (terbukti: 200 hanya dengan header ini).
+        "Referer" to (pack.base.trimEnd('/') + pack.streamReferer),
     )
 
     override fun search(query: String): List<SourceItem> {

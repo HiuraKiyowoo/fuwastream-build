@@ -100,6 +100,11 @@ data class SourceDetail(
     val favorites: Long = 0,
     val studios: List<String> = emptyList(),
     val censorship: String = "",
+    /** Pemain (JAV), kode rilis (mis. SNOS-449), tanggal rilis, durasi menit. */
+    val cast: List<String> = emptyList(),
+    val code: String = "",
+    val released: String = "",
+    val durationMin: Int = 0,
 )
 
 data class SourceEpisode(
