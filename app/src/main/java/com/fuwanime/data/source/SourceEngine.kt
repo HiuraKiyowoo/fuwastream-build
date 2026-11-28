@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
  */
 class SourceEngine(
     private val pack: SourcePack,
-    private val client: OkHttpClient = defaultClient(),
+    cacheDir: java.io.File? = null,
+    private val client: OkHttpClient = defaultClient(cacheDir),
 ) {
 
     /** Pesan terakhir saat stream gagal diambil — ditampilkan di layar pemutar. */
@@ -57,6 +58,13 @@ class SourceEngine(
 
     /** Beranda: hero (kalau ada) + section sesuai urutan situs. */
     fun home(): SourceHome {
+        SourceCache.beranda(pack.id)?.let { return it }
+        val hasil = homeJaringan()
+        if (hasil.sections.isNotEmpty() || hasil.hero.isNotEmpty()) SourceCache.simpanBeranda(pack.id, hasil)
+        return hasil
+    }
+
+    private fun homeJaringan(): SourceHome {
         val html = decode(get(pack.homePath))
         val hero = if (pack.heroMarker.isBlank()) emptyList() else heroSlides(html, pack.heroMarker)
         if (pack.sectionMarker.isBlank()) {
@@ -183,6 +191,16 @@ class SourceEngine(
      * chip metadata + daftar item (episode / chapter / satu tombol putar).
      */
     fun detail(slug: String): SourceDetail {
+        // Kartu "baru ditambahkan" berisi postingan episode (...-episode-8); detail harus memakai slug seri.
+        val seri = seriesSlug(slug)
+        val kunci = "${pack.id}|$seri"
+        SourceCache.detail(kunci)?.let { return it }
+        val hasil = detailJaringan(seri)
+        SourceCache.simpanDetail(kunci, hasil)
+        return hasil
+    }
+
+    private fun detailJaringan(slug: String): SourceDetail {
         val html = decode(get(pack.detailPath.replace("{slug}", slug)))
         val ld = jsonLd(html)
         val desc = meta(html, "description").ifBlank { meta(html, "og:description") }
@@ -360,10 +378,38 @@ class SourceEngine(
 
         val OPSI = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
+        /**
+         * Klien dengan cache disk (seperti klien API anime): semua balasan GET disimpan dengan
+         * `max-age=0` supaya permintaan normal tetap ke jaringan, tapi entri tetap ada saat offline.
+         */
+        fun defaultClient(cacheDir: java.io.File? = null): OkHttpClient {
+            val dasar = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .followRedirects(true)
+            if (cacheDir != null) {
+                dasar.cache(okhttp3.Cache(java.io.File(cacheDir, "http"), 24L * 1024 * 1024))
+                    .addNetworkInterceptor(object : okhttp3.Interceptor {
+                        override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+                            val r = chain.proceed(chain.request())
+                            if (!r.isSuccessful) return r
+                            return r.newBuilder().header("Cache-Control", "public, max-age=0").build()
+                        }
+                    })
+                    .addInterceptor(object : okhttp3.Interceptor {
+                        override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+                            val req = chain.request()
+                            if (req.method != "GET") return chain.proceed(req)
+                            return try {
+                                chain.proceed(req)
+                            } catch (e: java.io.IOException) {
+                                // Jaringan putus: pakai salinan terakhir kalau ada.
+                                chain.proceed(req.newBuilder().cacheControl(okhttp3.CacheControl.FORCE_CACHE).build())
+                            }
+                        }
+                    })
+            }
+            return dasar.build()
+        }
     }
 }

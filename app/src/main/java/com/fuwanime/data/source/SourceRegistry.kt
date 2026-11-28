@@ -19,5 +19,6 @@ class SourceRegistry(private val context: Context) {
 
     fun pack(id: String): SourcePack? = bundled().firstOrNull { it.id == id }
 
-    fun engine(id: String): SourceEngine? = pack(id)?.let { SourceEngine(it) }
+    fun engine(id: String): SourceEngine? =
+        pack(id)?.let { SourceEngine(it, java.io.File(context.cacheDir, "sumber-$id")) }
 }

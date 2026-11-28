@@ -75,6 +75,19 @@ import com.fuwanime.data.source.SourceEpisode
 import com.fuwanime.data.source.SourceHome
 import com.fuwanime.data.source.SourceItem
 import com.fuwanime.data.source.SourcePack
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Slider
+import com.fuwanime.ui.components.HeroCardShape
+import com.fuwanime.ui.components.SkeletonBox
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import com.fuwanime.ui.components.ListCardShape
 import com.fuwanime.ui.components.NetImage
 import com.fuwanime.ui.components.PosterRow
@@ -183,6 +196,8 @@ fun SourceHomeScreen(
                 "putar" -> play?.let { SourcePlayer(it, onBack = { play = null }) }
 
                 "detail" -> bukaSlug?.let { slug ->
+                    val posterKartu = home?.sections?.flatMap { it.items }?.firstOrNull { it.slug == slug }?.poster
+                        ?: home?.hero?.firstOrNull { it.slug == slug }?.poster ?: ""
                     SourceDetailScreen(
                         engine = engine,
                         pack = pack,
@@ -192,11 +207,11 @@ fun SourceHomeScreen(
                         onOpen = { bukaSlug = it },
                         onSearch = onSearch,
                         onSettings = onSettings,
+                        posterAwal = posterKartu,
                     )
                 }
 
-                else -> Column(Modifier.fillMaxSize()) {
-                HomeTopBar(solid = false, syncing = false, onSearch = onSearch, onSettings = onSettings)
+                else -> Box(Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().nestedScroll(nested),
@@ -213,10 +228,36 @@ fun SourceHomeScreen(
                             )
                         }
                     }
-                    if (loading) {
-                        item("muat") {
-                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator()
+                    if (isi == null || (loading && isi.sections.isEmpty())) {
+                        // Skeleton seperti beranda Anime: hero + dua baris kartu.
+                        item("kerangka-hero") {
+                            Column(
+                                Modifier.padding(
+                                    top = androidx.compose.foundation.layout.WindowInsets.statusBars
+                                        .asPaddingValues().calculateTopPadding() + 64.dp,
+                                    start = 20.dp,
+                                    end = 20.dp,
+                                ),
+                            ) {
+                                SkeletonBox(
+                                    Modifier.fillMaxWidth().height(260.dp),
+                                    com.fuwanime.ui.components.HeroCardShape,
+                                )
+                            }
+                        }
+                        items(2) { baris ->
+                            item("kerangka-judul-$baris") {
+                                Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                                    SkeletonBox(Modifier.fillMaxWidth(0.4f).height(18.dp))
+                                }
+                            }
+                            item("kerangka-baris-$baris") {
+                                PosterRow(
+                                    items = emptyList(),
+                                    loading = true,
+                                    onClick = {},
+                                    origin = null,
+                                )
                             }
                         }
                     }
@@ -261,6 +302,8 @@ fun SourceHomeScreen(
                         }
                     }
                 }
+                // Bar atas menumpuk di atas daftar; HeroPager sudah punya jarak untuk status bar + bar ini.
+                HomeTopBar(solid = false, syncing = false, onSearch = onSearch, onSettings = onSettings)
                 }
             }
         }
@@ -282,6 +325,8 @@ fun SourceDetailScreen(
     onOpen: (String) -> Unit,
     onSearch: () -> Unit = {},
     onSettings: () -> Unit = {},
+    /** Poster dari kartu beranda; dipakai kalau halaman detail tidak punya og:image. */
+    posterAwal: String = "",
 ) {
     var detail by remember(slug) { mutableStateOf<SourceDetail?>(null) }
     var loading by remember(slug) { mutableStateOf(true) }
@@ -325,8 +370,24 @@ fun SourceDetailScreen(
         }
     Box(Modifier.fillMaxSize()) {
         when {
-            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+            loading -> Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                SkeletonBox(Modifier.fillMaxWidth().height(280.dp), RoundedCornerShape(12.dp))
+                Row(Modifier.padding(top = 12.dp)) {
+                    SkeletonBox(Modifier.width(116.dp).aspectRatio(2f / 3f))
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        SkeletonBox(Modifier.fillMaxWidth().height(24.dp))
+                        Spacer(Modifier.height(8.dp))
+                        SkeletonBox(Modifier.fillMaxWidth(0.6f).height(14.dp))
+                    }
+                }
+                repeat(4) {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                        SkeletonBox(Modifier.width(124.dp).height(70.dp), RoundedCornerShape(10.dp))
+                        Spacer(Modifier.width(14.dp))
+                        SkeletonBox(Modifier.fillMaxWidth(0.5f).height(16.dp))
+                    }
+                }
             }
 
             d == null -> Column(Modifier.fillMaxSize().padding(20.dp)) {
@@ -337,7 +398,7 @@ fun SourceDetailScreen(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 96.dp),
             ) {
-                item("kepala") { DetailHeader(d) }
+                item("kepala") { DetailHeader(d, d.poster.ifBlank { posterAwal }) }
 
                 if (d.synopsis.isNotBlank()) {
                     item("sinopsis") {
@@ -346,6 +407,18 @@ fun SourceDetailScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                if (d.related.isNotEmpty()) {
+                    item("terkait-judul") { SectionHeader(title = "Series terkait") }
+                    item("terkait-baris") {
+                        PosterRow(
+                            items = d.related.map { it.asAnime() },
+                            loading = false,
+                            onClick = { a -> onOpen(a.id) },
+                            origin = "src-" + pack.id + "-terkait",
                         )
                     }
                 }
@@ -364,17 +437,6 @@ fun SourceDetailScreen(
                     }
                 }
 
-                if (d.related.isNotEmpty()) {
-                    item("terkait-judul") { SectionHeader(title = "Series terkait") }
-                    item("terkait-baris") {
-                        PosterRow(
-                            items = d.related.map { it.asAnime() },
-                            loading = false,
-                            onClick = { a -> onOpen(a.id) },
-                            origin = "src-" + pack.id + "-terkait",
-                        )
-                    }
-                }
             }
         }
     }
@@ -384,12 +446,12 @@ fun SourceDetailScreen(
 /** Kepala detail: sama seperti layar Anime (backdrop + poster menumpuk + judul + meta). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailHeader(d: SourceDetail) {
+private fun DetailHeader(d: SourceDetail, poster: String = d.poster) {
     val bg = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxWidth()) {
-        if (d.poster.isNotBlank()) {
+        if (poster.isNotBlank()) {
             NetImage(
-                d.poster,
+                poster,
                 Modifier.fillMaxWidth().height(280.dp),
                 d.title,
                 ContentScale.Crop,
@@ -404,9 +466,9 @@ private fun DetailHeader(d: SourceDetail) {
             Modifier.fillMaxWidth().padding(top = 190.dp, start = 20.dp, end = 20.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            if (d.poster.isNotBlank()) {
+            if (poster.isNotBlank()) {
                 NetImage(
-                    d.poster,
+                    poster,
                     Modifier
                         .width(116.dp)
                         .aspectRatio(2f / 3f)
@@ -547,6 +609,11 @@ private fun SourcePlayer(play: Play, onBack: () -> Unit) {
 private fun ExoPlayerBox(play: Play, onGagal: () -> Unit) {
     val ctx = LocalContext.current
     var gagal by remember(play.url) { mutableStateOf(false) }
+    var tampil by remember { mutableStateOf(true) }
+    var posisi by remember { mutableStateOf(0L) }
+    var durasi by remember { mutableStateOf(0L) }
+    var sedangMain by remember { mutableStateOf(true) }
+
     val player = remember(play.url) {
         val ds = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(play.headers)
@@ -572,19 +639,97 @@ private fun ExoPlayerBox(play: Play, onGagal: () -> Unit) {
             player.release()
         }
     }
+    // Denyut posisi: sama seperti kontrol pemutar Anime (diperbarui tiap 0,5 s).
+    LaunchedEffect(player) {
+        while (true) {
+            posisi = player.currentPosition.coerceAtLeast(0L)
+            durasi = player.duration.coerceAtLeast(0L)
+            sedangMain = player.isPlaying
+            delay(500)
+        }
+    }
+    LaunchedEffect(tampil) {
+        if (tampil) {
+            delay(3500)
+            tampil = false
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { v ->
                 PlayerView(v).apply {
                     this.player = player
-                    useController = true
-                    controllerShowTimeoutMs = 3500
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    useController = false
                 }
             },
             modifier = Modifier.fillMaxSize(),
         )
+        // Ketuk di mana saja untuk memunculkan/menyembunyikan kontrol.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                ) { tampil = !tampil },
+        )
+
+        if (tampil) {
+            // Tengah: -10 s, putar/jeda, +10 s.
+            Row(
+                Modifier.align(Alignment.Center),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = {
+                    player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
+                    tampil = true
+                }) {
+                    Icon(Icons.Rounded.FastRewind, "Mundur 10 detik", tint = Color.White)
+                }
+                IconButton(onClick = {
+                    if (player.isPlaying) player.pause() else player.play()
+                    tampil = true
+                }) {
+                    Icon(
+                        if (sedangMain) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (sedangMain) "Jeda" else "Putar",
+                        tint = Color.White,
+                        modifier = Modifier.size(48.dp),
+                    )
+                }
+                IconButton(onClick = {
+                    player.seekTo(player.currentPosition + 10_000)
+                    tampil = true
+                }) {
+                    Icon(Icons.Rounded.FastForward, "Maju 10 detik", tint = Color.White)
+                }
+            }
+
+            // Bawah: waktu, bilah geser, durasi, layar penuh.
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(waktu(posisi), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = if (durasi > 0) (posisi.toFloat() / durasi).coerceIn(0f, 1f) else 0f,
+                        onValueChange = { frac ->
+                            if (durasi > 0) player.seekTo((frac * durasi).toLong())
+                            tampil = true
+                        },
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                    )
+                    Text(waktu(durasi), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
         if (gagal) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)),
@@ -598,6 +743,15 @@ private fun ExoPlayerBox(play: Play, onGagal: () -> Unit) {
             }
         }
     }
+}
+
+/** mm:ss (atau h:mm:ss kalau panjang). */
+private fun waktu(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    val jam = total / 3600
+    val menit = (total % 3600) / 60
+    val detik = total % 60
+    return if (jam > 0) "%d:%02d:%02d".format(jam, menit, detik) else "%02d:%02d".format(menit, detik)
 }
 
 @SuppressLint("SetJavaScriptEnabled")
