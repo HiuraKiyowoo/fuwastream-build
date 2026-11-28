@@ -3,7 +3,6 @@ package com.fuwanime.data.source
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
-import org.jsoup.Jsoup
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -74,42 +73,66 @@ class SourceEngine(
             }
             return out
         }
-        // Cadangan: HTML dengan tautan episode/seri.
-        val doc = Jsoup.parse(body, pack.base)
-        doc.select("a[href]").mapNotNullTo(out) { a ->
-            val href = a.absUrl("href").ifBlank { a.attr("href") }
-            val m = Regex(pack.episodeRegex).find(href) ?: return@mapNotNullTo null
+        // Cadangan: HTML dengan tautan episode/seri (regex, tanpa dependensi parser).
+        for (m in Regex("href=\"([^\"]+)\"").findAll(body)) {
+            val href = m.groupValues[1]
+            val ep = Regex(pack.episodeRegex).find(href) ?: continue
             val slug = href.trimEnd('/').substringAfterLast('/')
-            SourceItem(slug = slug, title = a.attr("title").ifBlank { a.text() }.trim(), number = m.groupValues[1])
+            if (slug.isBlank()) continue
+            out += SourceItem(
+                slug = slug,
+                title = slug.replace('-', ' ').replaceFirstChar { it.uppercase() },
+                number = ep.groupValues[1],
+            )
         }
         return out.distinctBy { it.slug }
     }
 
     fun detail(slug: String): SourceDetail {
         val path = pack.detailPath.replace("{slug}", slug)
-        val html = get(path)
-        val doc = Jsoup.parse(html, pack.base)
-        val title = doc.selectFirst("meta[property=og:title]")?.attr("content")?.ifBlank { null }
-            ?: doc.title()
-        val poster = doc.selectFirst("meta[property=og:image]")?.attr("content").orEmpty()
-        val synopsis = doc.selectFirst("meta[property=og:description]")?.attr("content")
-            ?: doc.selectFirst("meta[name=description]")?.attr("content").orEmpty()
+        val html = decode(get(path))
+        val title = meta(html, "og:title").ifBlank {
+            Regex("<title>([^<]*)</title>", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1).orEmpty()
+        }.trim()
+        val poster = meta(html, "og:image")
+        val synopsis = meta(html, "og:description").ifBlank { meta(html, "description") }
         val vid = Regex(pack.vidRegex).find(html)?.groupValues?.get(1).orEmpty()
 
-        val eps = ArrayList<SourceEpisode>()
-        for (a in doc.select("a[href]")) {
-            val href = a.absUrl("href").ifBlank { a.attr("href") }
-            val m = Regex(pack.episodeRegex).find(href) ?: continue
+        val eps = LinkedHashMap<String, SourceEpisode>()
+        for (m in Regex("href=\"([^\"]+)\"").findAll(html)) {
+            val href = m.groupValues[1]
+            val ep = Regex(pack.episodeRegex).find(href) ?: continue
             val s = href.trimEnd('/').substringAfterLast('/')
-            eps += SourceEpisode(
+            if (s.isBlank()) continue
+            eps[s] = SourceEpisode(
                 slug = s,
-                label = "Episode ${m.groupValues[1]}",
-                number = m.groupValues[1].toFloatOrNull() ?: -1f,
+                label = "Episode ${ep.groupValues[1]}",
+                number = ep.groupValues[1].toFloatOrNull() ?: -1f,
             )
         }
-        val unique = eps.distinctBy { it.slug }.sortedBy { it.number }
-        return SourceDetail(title = title, poster = poster, synopsis = synopsis, vid = vid, episodes = unique)
+        return SourceDetail(
+            title = title.ifBlank { slug.replace('-', ' ') },
+            poster = poster,
+            synopsis = synopsis,
+            vid = vid,
+            episodes = eps.values.sortedBy { it.number },
+        )
     }
+
+    /** Isi atribut meta (property atau name), dua urutan atribut didukung. */
+    private fun meta(html: String, key: String): String {
+        val k = Regex.escape(key)
+        val a = Regex("<meta[^>]+(?:property|name)=\"$k\"[^>]*content=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(html)
+        if (a != null) return a.groupValues[1]
+        val b = Regex("<meta[^>]+content=\"([^\"]*)\"[^>]*(?:property|name)=\"$k\"", RegexOption.IGNORE_CASE).find(html)
+        return b?.groupValues?.get(1).orEmpty()
+    }
+
+    /** Dekode entitas yang sering muncul; `&#038;` wajib, kalau tidak parameter tanda tangan terpotong. */
+    private fun decode(s: String): String = s
+        .replace("&#038;", "&").replace("&#38;", "&")
+        .replace("&amp;", "&").replace("&#8217;", "’").replace("&#8211;", "–")
+        .replace("&quot;", "\"").replace("\/", "/")
 
     /**
      * URL stream langsung (HLS/MP4 bertanda tangan). Ambil halaman player, dekode entitas HTML
@@ -117,14 +140,11 @@ class SourceEngine(
      */
     fun streamUrl(slug: String): String? {
         val detailPath = pack.detailPath.replace("{slug}", slug)
-        val detailHtml = get(detailPath)
+        val detailHtml = decode(get(detailPath))
         val vid = Regex(pack.vidRegex).find(detailHtml)?.groupValues?.get(1) ?: return null
         val playPath = pack.playPath.replace("{vid}", vid)
-        val playerHtml = get(playPath, referer = detailPath, playerHeaders = true)
-        val decoded = playerHtml
-            .replace("&#038;", "&").replace("&amp;", "&")
-            .replace("\\/", "/")
-        return Regex(pack.streamRegex).find(decoded)?.value
+        val playerHtml = decode(get(playPath, referer = detailPath, playerHeaders = true))
+        return Regex(pack.streamRegex).find(playerHtml)?.value
     }
 
     /** Header yang dibutuhkan CDN saat memutar. */
