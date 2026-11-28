@@ -95,6 +95,10 @@ import com.fuwanime.ui.components.HeroCardShape
 import com.fuwanime.ui.components.SkeletonBox
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import com.fuwanime.ui.components.LocalNavBarPadding
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import com.fuwanime.ui.components.ListCardShape
 import com.fuwanime.ui.components.NetImage
 import com.fuwanime.ui.components.PosterRow
@@ -208,6 +212,15 @@ fun SourceHomeScreen(
 
     LaunchedEffect(layar) { onLayar(layar) }
 
+    // Sama seperti beranda Anime: bar baru jadi tonal setelah hero tergeser sekitar 60%.
+    val kepadatan = LocalDensity.current
+    val ambangPadat = with(kepadatan) { 260.dp.toPx() * 0.6f }
+    val padat by remember(ambangPadat) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > ambangPadat
+        }
+    }
+
     Crossfade(targetState = layar, animationSpec = tween(220), label = "sumber") { tujuan ->
         Box(modifier.fillMaxSize()) {
             when (tujuan) {
@@ -253,7 +266,7 @@ fun SourceHomeScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().nestedScroll(nested),
-                    contentPadding = PaddingValues(bottom = 96.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp + LocalNavBarPadding.current),
                 ) {
                     val isi = home
                     if (isi != null && isi.hero.isNotEmpty()) {
@@ -263,6 +276,15 @@ fun SourceHomeScreen(
                                 favoriteIds = emptySet(),
                                 onToggleFavorite = {},
                                 onOpen = { a -> bukaSlug = a.id },
+                            )
+                        }
+                    } else if (!loading && isi != null) {
+                        // Hero kosong tetap menyisakan ruang untuk bar atas (sama seperti Anime).
+                        item("ruang-atas") {
+                            Spacer(
+                                Modifier
+                                    .windowInsetsTopHeight(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                                    .height(72.dp),
                             )
                         }
                     }
@@ -300,23 +322,25 @@ fun SourceHomeScreen(
                         }
                     }
                     isi?.sections?.forEachIndexed { indeks, section ->
-                        // Subjudul & keterangan kartu memakai data API: tayangan, episode, badge.
+                        // Ritme yang sama dengan Section() di beranda Anime:
+                        // 24dp dari section sebelumnya, header, 12dp, lalu baris kartu.
                         val ket = section.items.associate { it.id.ifBlank { it.slug } to keterangan(it) }
-                        item("judul-$indeks-${section.title}") {
-                            SectionHeader(
-                                title = section.title,
-                                subtitle = jumlahKartu(section.items.size),
-                                onSeeAll = { lihatSemua = section },
-                            )
-                        }
-                        item("baris-$indeks-${section.title}") {
-                            PosterRow(
-                                items = section.items.map { it.asAnime() },
-                                loading = false,
-                                onClick = { a -> bukaSlug = a.id },
-                                caption = { a -> ket[a.id] },
-                                origin = "src-" + pack.id + "-" + section.title,
-                            )
+                        item("section-$indeks-${section.title}") {
+                            Column(Modifier.padding(top = 24.dp)) {
+                                SectionHeader(
+                                    title = section.title,
+                                    subtitle = jumlahKartu(section.items.size),
+                                    onSeeAll = { lihatSemua = section },
+                                )
+                                androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
+                                PosterRow(
+                                    items = section.items.map { it.asAnime() },
+                                    loading = false,
+                                    onClick = { a -> bukaSlug = a.id },
+                                    caption = { a -> ket[a.id] },
+                                    origin = "src-" + pack.id + "-" + section.title,
+                                )
+                            }
                         }
                     }
                     if (error != null) {
@@ -350,7 +374,7 @@ fun SourceHomeScreen(
                     }
                 }
                 // Bar atas menumpuk di atas daftar; HeroPager sudah punya jarak untuk status bar + bar ini.
-                HomeTopBar(solid = true, syncing = false, onSearch = onSearch, onSettings = onSettings)
+                HomeTopBar(solid = padat, syncing = false, onSearch = onSearch, onSettings = onSettings)
                 }
             }
         }
