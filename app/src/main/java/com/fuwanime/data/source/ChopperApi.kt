@@ -65,6 +65,8 @@ class ChopperApi(
                 s.optJSONArray("items")?.let { it2 ->
                     for (j in 0 until it2.length()) it2.optJSONObject(j)?.let { items += item(it) }
                 }
+                val unik = items.distinctBy { it.id.ifBlank { it.slug } }
+                items.clear(); items.addAll(unik)
                 if (items.isEmpty()) continue
                 val id = s.optString("id")
                 if (hero.isEmpty() && (kunciHero.isEmpty() || judul.lowercase().contains(kunciHero))) {
@@ -77,7 +79,9 @@ class ChopperApi(
                 sections += SourceSection(judul, items)
             }
         }
-        val hasil = SourceHome(if (hero.isNotEmpty()) hero else heroDariSection, sections)
+        val heroBersih = (if (hero.isNotEmpty()) hero else heroDariSection)
+            .distinctBy { it.id.ifBlank { it.slug } }
+        val hasil = SourceHome(heroBersih, sections)
         SourceCache.simpanBeranda(pack.id, hasil)
         return hasil
     }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -272,9 +273,9 @@ fun SourceHomeScreen(
                             }
                         }
                     }
-                    isi?.sections?.forEach { section ->
-                        item("judul-${section.title}") { SectionHeader(title = section.title) }
-                        item("baris-${section.title}") {
+                    isi?.sections?.forEachIndexed { indeks, section ->
+                        item("judul-$indeks-${section.title}") { SectionHeader(title = section.title) }
+                        item("baris-$indeks-${section.title}") {
                             PosterRow(
                                 items = section.items.map { it.asAnime() },
                                 loading = false,
@@ -478,7 +479,7 @@ fun SourceDetailScreen(
 
                 if (d.items.size > 1) {
                     item("label") { SectionHeader(title = pack.itemLabel) }
-                    items(d.items, key = { it.slug }) { ep ->
+                    itemsIndexed(d.items) { i, ep ->
                         EpisodeRowSource(posterAwal.ifBlank { d.poster }, ep, d.title) { onPlay(ep, d.title) }
                     }
                 }

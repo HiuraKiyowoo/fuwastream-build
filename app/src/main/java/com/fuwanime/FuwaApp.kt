@@ -213,22 +213,30 @@ class FuwaApp : Application(), SingletonImageLoader.Factory {
     }
 
     /**
-     * Penangkap crash: menulis stack trace ke berkas di penyimpanan aplikasi supaya bisa dikirim
-     * balik tanpa perlu logcat. Lokasi: Android/data/<paket>/files/crash.txt
+     * Penangkap crash: menulis stack trace ke folder Download lewat MediaStore (tanpa izin
+     * penyimpanan), supaya berkasnya bisa dilihat dan dikirim tanpa logcat maupun root.
      */
     private fun catatCrash() {
         val lama = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
-                val berkas = java.io.File(getExternalFilesDir(null) ?: filesDir, "crash.txt")
-                berkas.appendText(
-                    buildString {
-                        appendLine("=== ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} ===")
-                        appendLine("thread: ${thread.name}")
-                        appendLine(error.stackTraceToString())
-                        appendLine()
-                    },
-                )
+                val isi = buildString {
+                    appendLine("=== ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} ===")
+                    appendLine("thread: ${thread.name}")
+                    appendLine(error.stackTraceToString())
+                    appendLine()
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    val nilai = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "kahoon-crash.txt")
+                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                        put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, nilai)
+                    if (uri != null) contentResolver.openOutputStream(uri)?.use { it.write(isi.toByteArray()) }
+                } else {
+                    java.io.File(getExternalFilesDir(null) ?: filesDir, "crash.txt").appendText(isi)
+                }
             }
             lama?.uncaughtException(thread, error)
         }
