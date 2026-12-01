@@ -357,6 +357,36 @@ fun SourceHomeScreen(
                             )
                         }
                     }
+                    item("aksi-jelajah") {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "Jelajah",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .clickable { jelajah = true }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                            Text(
+                                "Genre",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { jelajah = true }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                     if (isi == null || (loading && isi.sections.isEmpty())) {
                         // Skeleton seperti beranda Anime: hero + dua baris kartu.
                         item("kerangka-hero") {
@@ -607,12 +637,6 @@ fun SourceDetailScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { jelajah = true }) {
-                Icon(
-                    Icons.Rounded.Explore,
-                    contentDescription = "Jelajah",
-                )
-            }
             IconButton(onClick = onSearch) {
                 Icon(
                     Icons.Rounded.Search,
