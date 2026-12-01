@@ -712,12 +712,27 @@ fun SourceDetailScreen(
 
                 if (d.synopsis.isNotBlank()) {
                     item("sinopsis") {
-                        Text(
-                            d.synopsis,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                        )
+                        var buka by remember(d.slug) { mutableStateOf(false) }
+                        val panjang = d.synopsis.length > 180
+                        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                            Text(
+                                d.synopsis,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = if (buka || !panjang) Int.MAX_VALUE else 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (panjang) {
+                                Text(
+                                    if (buka) "Ringkas" else "Selengkapnya",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .padding(top = 4.dp)
+                                        .clickable { buka = !buka },
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -813,6 +828,21 @@ private fun DetailHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 6.dp),
                 )
+                // Baris statistik seperti detail Anime: "113 rb ditonton · 16,3 rb favorit".
+                val statistik = listOfNotNull(
+                    d.views.takeIf { it > 0 }?.let { ringkasAngka(it) + " ditonton" },
+                    d.favorites.takeIf { it > 0 }?.let { ringkasAngka(it) + " favorit" },
+                ).joinToString(" · ")
+                if (statistik.isNotBlank()) {
+                    Text(
+                        statistik,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
         }
     }
