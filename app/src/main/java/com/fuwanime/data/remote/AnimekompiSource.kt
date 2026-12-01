@@ -357,7 +357,7 @@ class AnimekompiSource(
     private fun expandHlsMaster(master: String, label: String): List<StreamSource> {
         val playlist = fetchText(master) ?: return emptyList()
         val base = master.substringBeforeLast('/')
-        val out = ArrayList<StreamSource>()
+        val variants = ArrayList<Pair<Int?, String>>()
         var height: Int? = null
         for (raw in playlist.lineSequence()) {
             val line = raw.trim()
@@ -367,16 +367,18 @@ class AnimekompiSource(
                 continue
             }
             if (line.startsWith("#")) continue
-            out += StreamSource(
-                url = if (line.startsWith("http")) line else "$base/$line",
-                quality = height?.let { "${it}p" } ?: "Auto",
-                server = "AK $label",
-            )
+            variants += height to (if (line.startsWith("http")) line else "$base/$line")
             height = null
         }
-        // Media playlist (one rendition): the master itself is playable.
-        if (out.isEmpty()) out += StreamSource(master, "Auto", "AK $label")
-        return out
+        // ExoPlayer picks the media source from the URL extension — nothing here sets a MIME hint —
+        // so a variant that is not itself named *.m3u8 (Rumble's ".tar" wrapper used by the Premium
+        // server) would be opened as a progressive file and fail with "video gagal diputar".
+        // Hand over the master playlist instead: the HLS parser then loads each variant itself.
+        if (variants.isEmpty() || variants.any { !it.second.substringBefore('?').endsWith(".m3u8", true) }) {
+            val best = variants.mapNotNull { it.first }.maxOrNull()
+            return listOf(StreamSource(master, best?.let { "${it}p" } ?: "Auto", "AK $label"))
+        }
+        return variants.map { StreamSource(it.second, it.first?.let { h -> "${h}p" } ?: "Auto", "AK $label") }
     }
 
     private fun hostOf(url: String): String =

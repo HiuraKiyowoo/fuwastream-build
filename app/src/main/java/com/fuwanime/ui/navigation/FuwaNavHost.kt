@@ -177,7 +177,6 @@ private enum class Tab(val route: String, @StringRes val label: Int, val icon: I
 private fun NavBackStackEntry.isOverlay() = destination.route == Routes.DETAIL || destination.route == Routes.PLAYER
 
 private val NavInactive = Color(0xFF8A8494)
-private val NavHairline = Color(0xFF1F1C27)
 
 private val FadeThroughIn = fadeIn(tween(Motion.Medium, 90, Motion.EmphasizedDecelerate)) +
     scaleIn(tween(Motion.Medium, 90, Motion.EmphasizedDecelerate), initialScale = 0.94f)
@@ -551,6 +550,9 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
           }
             if (!rail) {
                 // Unscoped overload: inside the Row, the RowScope one would be picked otherwise.
+                // Hairline colour follows the theme: a hardcoded dark value drew a black seam
+                // across the bar in the light theme.
+                val hairline = MaterialTheme.colorScheme.outlineVariant
                 androidx.compose.animation.AnimatedVisibility(
                     visible = currentTab != null,
                     enter = slideInVertically { it },
@@ -562,7 +564,7 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
                             .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
                             .hazeEffect(hazeState, frostedStyle())
                             // Hairline on top separates the bar from posters scrolling under it.
-                            .drawBehind { drawLine(NavHairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) },
+                            .drawBehind { drawLine(hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) },
                         containerColor = Color.Transparent,
                     ) {
                         Tab.entries.forEach { tab ->
