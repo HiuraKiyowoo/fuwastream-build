@@ -109,6 +109,22 @@ class AnimekompiSource(
     suspend fun search(query: String): List<Anime> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
+        val first = searchOnce(q)
+        if (first.isNotEmpty()) return first
+        // The catalog stores curly apostrophes (’ "Beyond Time’s Gaze"), while the keyboard and
+        // autocomplete send the straight one. Retry with the other form and with apostrophes
+        // stripped before reporting "no results".
+        if (q.contains('\'') || q.contains('’')) {
+            val swapped = if (q.contains('\'')) q.replace('\'', '’') else q.replace('’', '\'')
+            val retry = searchOnce(swapped)
+            if (retry.isNotEmpty()) return retry
+            val bare = q.replace("'", "").replace("’", "").trim()
+            if (bare.isNotEmpty() && bare != q) return searchOnce(bare)
+        }
+        return first
+    }
+
+    private suspend fun searchOnce(q: String): List<Anime> {
         val json = getJson("/api/search?q=" + URLEncoder.encode(q, "UTF-8"))
         return parseAnimeList(json.optJSONArray("anime").orEmpty())
     }
@@ -237,6 +253,7 @@ class AnimekompiSource(
                     server = "AK $label",
                 )
                 isBloggerVideo(url) -> sources += resolveBlogger(url, label)
+                isRubyEmbed(url) -> sources += resolveRubyEmbed(url, label)
             }
         }
         val ordered = sources.sortedByDescending { it.height }
@@ -300,6 +317,44 @@ class AnimekompiSource(
     }
 
     // --- Embed resolvers ---
+
+    /**
+     * Streamruby and its mirrors (rubyvidhub / nuvorel / *.streamruby.net) print the signed
+     * master.m3u8 inside the embed page. The `t=` token in that URL is minted per page load and
+     * dies quickly — a cached URL answers 403 from the CDN — so it must be fetched right before
+     * playback, every time.
+     */
+    private fun isRubyEmbed(url: String): Boolean {
+        val host = url.substringAfter("://", url).substringBefore('/').lowercase()
+        return RUBY_HOSTS.any { host.contains(it) }
+    }
+
+    private fun resolveRubyEmbed(url: String, label: String): List<StreamSource> {
+        val page = fetchText(url) ?: return emptyList()
+        val found = RUBY_M3U8.find(page.replace("\\/", "/"))?.value ?: return emptyList()
+        val playlist = fetchText(found) ?: return listOf(StreamSource(found, "Auto", "AK $label"))
+        val base = found.substringBeforeLast('/')
+        val out = ArrayList<StreamSource>()
+        var height: Int? = null
+        for (raw in playlist.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("#EXT-X-STREAM-INF")) {
+                height = RUBY_RESOLUTION.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                continue
+            }
+            if (line.startsWith("#")) continue
+            out += StreamSource(
+                url = if (line.startsWith("http")) line else "$base/$line",
+                quality = height?.let { "${it}p" } ?: "Auto",
+                server = "AK $label",
+            )
+            height = null
+        }
+        // Media playlist (one rendition): the master itself is playable.
+        if (out.isEmpty()) out += StreamSource(found, "Auto", "AK $label")
+        return out
+    }
 
     private fun isPixeldrain(url: String): Boolean = "pixeldrain.com" in url
 
@@ -398,5 +453,10 @@ class AnimekompiSource(
         const val BASE = "https://v11.animekompi.sbs"
         private val DIRECT_EXTENSIONS = listOf(".mp4", ".m3u8", ".webm", ".mkv", ".mpd")
         const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+
+        // Streamruby embed hosts; mirrors rotate, so match on host fragment rather than full URL.
+        private val RUBY_HOSTS = listOf("rubyvidhub", "rubyvid", "nuvorel", "streamruby")
+        private val RUBY_M3U8 = Regex("""https?://[^"'\s\\]+?\.m3u8[^"'\s\\]*""")
+        private val RUBY_RESOLUTION = Regex("""RESOLUTION=\d+x(\d+)""")
     }
 }
