@@ -255,6 +255,7 @@ class AnimekompiSource(
                 isBloggerVideo(url) -> sources += resolveBlogger(url, label)
                 isRubyEmbed(url) -> sources += resolveRubyEmbed(url, label)
                 isMecdnEmbed(url) -> sources += resolveMecdnEmbed(url, label)
+                isOkRuEmbed(url) -> sources += resolveOkRuEmbed(url, label)
             }
         }
         val ordered = sources.sortedByDescending { it.height }
@@ -356,7 +357,6 @@ class AnimekompiSource(
     /** Reads a master playlist and turns every EXT-X-STREAM-INF variant into one StreamSource. */
     private fun expandHlsMaster(master: String, label: String): List<StreamSource> {
         val playlist = fetchText(master) ?: return emptyList()
-        val base = master.substringBeforeLast('/')
         val variants = ArrayList<Pair<Int?, String>>()
         var height: Int? = null
         for (raw in playlist.lineSequence()) {
@@ -367,7 +367,7 @@ class AnimekompiSource(
                 continue
             }
             if (line.startsWith("#")) continue
-            variants += height to (if (line.startsWith("http")) line else "$base/$line")
+            variants += height to resolveUri(master, line)
             height = null
         }
         // Hand the variants over with an explicit HLS MIME: their names are not always *.m3u8
@@ -382,6 +382,33 @@ class AnimekompiSource(
 
     private fun hostOf(url: String): String =
         url.substringAfter("://", url).substringBefore('/').lowercase()
+
+    /**
+     * OK.ru embeds (ok.ru/videoembed/<id>) carry a signed hlsManifestUrl inside the page JSON. The
+     * manifest is IP-bound and short-lived (`srcIp=` and `expires=` in the query), so it has to be
+     * minted on the device right before playback — never cached.
+     */
+    private fun isOkRuEmbed(url: String): Boolean = "ok.ru" in hostOf(url)
+
+    private fun resolveOkRuEmbed(url: String, label: String): List<StreamSource> {
+        val page = fetchText(url) ?: return emptyList()
+        val raw = page
+            .replace("&quot;", "\"")
+            .replace("&#34;", "\"")
+            .replace("\\/", "/")
+            .replace("\\u0026", "&")
+            .replace("\\u003d", "=")
+            .replace("\\u002F", "/")
+        val manifest = OKRU_MANIFEST.find(raw)?.groupValues?.get(1) ?: return emptyList()
+        return expandHlsMaster(manifest, label)
+    }
+
+    /** Absolute, root-relative ("/x/y") or file-relative variant URI against its playlist URL. */
+    private fun resolveUri(playlist: String, ref: String): String = when {
+        ref.startsWith("http") -> ref
+        ref.startsWith("/") -> "https://" + hostOf(playlist) + ref
+        else -> playlist.substringBeforeLast('/') + "/" + ref
+    }
 
     private fun isPixeldrain(url: String): Boolean = "pixeldrain.com" in url
 
@@ -486,6 +513,7 @@ class AnimekompiSource(
         private val RUBY_M3U8 = Regex("""https?://[^"'\s\\]+?\.m3u8[^"'\s\\]*""")
         private val RUBY_RESOLUTION = Regex("""RESOLUTION=\d+x(\d+)""")
         private val MECDN_ID = Regex("""[?&]id=([A-Za-z0-9_-]+)""")
+        private val OKRU_MANIFEST = Regex(""""hlsManifestUrl"\s*:\s*"([^"]+)"""")
 
         /** Handed to ExoPlayer so it parses these URLs as HLS whatever their extension is. */
         private const val HLS_MIME = "application/x-mpegURL"
