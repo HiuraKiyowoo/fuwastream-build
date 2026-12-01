@@ -254,6 +254,7 @@ class AnimekompiSource(
                 )
                 isBloggerVideo(url) -> sources += resolveBlogger(url, label)
                 isRubyEmbed(url) -> sources += resolveRubyEmbed(url, label)
+                isMecdnEmbed(url) -> sources += resolveMecdnEmbed(url, label)
             }
         }
         val ordered = sources.sortedByDescending { it.height }
@@ -325,15 +326,37 @@ class AnimekompiSource(
      * playback, every time.
      */
     private fun isRubyEmbed(url: String): Boolean {
-        val host = url.substringAfter("://", url).substringBefore('/').lowercase()
+        val host = hostOf(url)
         return RUBY_HOSTS.any { host.contains(it) }
     }
 
     private fun resolveRubyEmbed(url: String, label: String): List<StreamSource> {
         val page = fetchText(url) ?: return emptyList()
         val found = RUBY_M3U8.find(page.replace("\\/", "/"))?.value ?: return emptyList()
-        val playlist = fetchText(found) ?: return listOf(StreamSource(found, "Auto", "AK $label"))
-        val base = found.substringBeforeLast('/')
+        return expandHlsMaster(found, label)
+    }
+
+    /**
+     * "Premium" server (vip69.mecdn.website/k.php?id=...): the page is a packed jwplayer stub; the
+     * real payload is /hls/<id>.m3u8 on the same origin (master playlist, Rumble-backed variants).
+     * It is the only server present on every episode, so it is the one that keeps coverage at 100%.
+     */
+    private fun isMecdnEmbed(url: String): Boolean = "mecdn" in hostOf(url)
+
+    private fun resolveMecdnEmbed(url: String, label: String): List<StreamSource> {
+        val id = MECDN_ID.find(url)?.groupValues?.get(1) ?: return emptyList()
+        val origin = "https://" + hostOf(url)
+        for (path in listOf("/hls/$id.m3u8", "/s/$id.m3u8")) {
+            val out = expandHlsMaster(origin + path, label)
+            if (out.isNotEmpty()) return out
+        }
+        return emptyList()
+    }
+
+    /** Reads a master playlist and turns every EXT-X-STREAM-INF variant into one StreamSource. */
+    private fun expandHlsMaster(master: String, label: String): List<StreamSource> {
+        val playlist = fetchText(master) ?: return emptyList()
+        val base = master.substringBeforeLast('/')
         val out = ArrayList<StreamSource>()
         var height: Int? = null
         for (raw in playlist.lineSequence()) {
@@ -352,9 +375,12 @@ class AnimekompiSource(
             height = null
         }
         // Media playlist (one rendition): the master itself is playable.
-        if (out.isEmpty()) out += StreamSource(found, "Auto", "AK $label")
+        if (out.isEmpty()) out += StreamSource(master, "Auto", "AK $label")
         return out
     }
+
+    private fun hostOf(url: String): String =
+        url.substringAfter("://", url).substringBefore('/').lowercase()
 
     private fun isPixeldrain(url: String): Boolean = "pixeldrain.com" in url
 
@@ -458,5 +484,6 @@ class AnimekompiSource(
         private val RUBY_HOSTS = listOf("rubyvidhub", "rubyvid", "nuvorel", "streamruby")
         private val RUBY_M3U8 = Regex("""https?://[^"'\s\\]+?\.m3u8[^"'\s\\]*""")
         private val RUBY_RESOLUTION = Regex("""RESOLUTION=\d+x(\d+)""")
+        private val MECDN_ID = Regex("""[?&]id=([A-Za-z0-9_-]+)""")
     }
 }
