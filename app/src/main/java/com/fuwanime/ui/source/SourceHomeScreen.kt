@@ -29,6 +29,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.rounded.Explore
+import com.fuwanime.data.source.SourceGenre
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.material3.Button
@@ -169,6 +175,7 @@ fun SourceHomeScreen(
     var bukaSlug by remember { mutableStateOf<String?>(null) }
     var lihatSemua by remember { mutableStateOf<SourceSection?>(null) }
     var play by remember { mutableStateOf<Play?>(null) }
+    var jelajah by remember { mutableStateOf(false) }
 
     LaunchedEffect(pack.id) {
         loading = true
@@ -222,11 +229,12 @@ fun SourceHomeScreen(
     }
 
     // Tombol back: pemutar -> detail, detail -> beranda. Tidak keluar aplikasi.
-    BackHandler(enabled = play != null || bukaSlug != null || lihatSemua != null) {
+    BackHandler(enabled = play != null || bukaSlug != null || lihatSemua != null || jelajah) {
         when {
             play != null -> play = null
             bukaSlug != null -> bukaSlug = null
-            else -> lihatSemua = null
+            lihatSemua != null -> lihatSemua = null
+            else -> jelajah = false
         }
     }
 
@@ -234,6 +242,7 @@ fun SourceHomeScreen(
         play != null -> "putar"
         bukaSlug != null -> "detail"
         lihatSemua != null -> "semua"
+        jelajah -> "jelajah"
         else -> "beranda"
     }
 
@@ -280,6 +289,14 @@ fun SourceHomeScreen(
                         )
                     }
                 }
+
+                "jelajah" -> SourceExploreScreen(
+                    engine = engine,
+                    onBack = { jelajah = false },
+                    onOpen = { slug -> jelajah = false; bukaSlug = slug },
+                    onSearch = onSearch,
+                    onSettings = onSettings,
+                )
 
                 "semua" -> {
                     val bagian = lihatSemua
@@ -590,6 +607,12 @@ fun SourceDetailScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
+            IconButton(onClick = { jelajah = true }) {
+                Icon(
+                    Icons.Rounded.Explore,
+                    contentDescription = "Jelajah",
+                )
+            }
             IconButton(onClick = onSearch) {
                 Icon(
                     Icons.Rounded.Search,
@@ -764,6 +787,146 @@ fun SourceDetailScreen(
     }
 }
 
+/**
+ * Jelajah untuk kategori sumber (Hentai): daftar genre dari paket + katalog grid 3 kolom dengan
+ * halaman berikutnya dimuat saat mendekati bawah. Komponen dan ritme mengikuti layar Jelajah Anime.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SourceExploreScreen(
+    engine: SourceGateway,
+    onBack: () -> Unit,
+    onOpen: (String) -> Unit,
+    onSearch: () -> Unit = {},
+    onSettings: () -> Unit = {},
+) {
+    var genres by remember { mutableStateOf<List<SourceGenre>>(emptyList()) }
+    var pilih by remember { mutableStateOf<SourceGenre?>(null) }
+    var items by remember { mutableStateOf<List<SourceItem>>(emptyList()) }
+    var halaman by remember { mutableStateOf(1) }
+    var memuat by remember { mutableStateOf(false) }
+    var habis by remember { mutableStateOf(false) }
+    var galat by remember { mutableStateOf<String?>(null) }
+    val gridState = rememberLazyGridState()
+
+    LaunchedEffect(Unit) {
+        val g = withContext(Dispatchers.IO) { runCatching { engine.genres() }.getOrDefault(emptyList()) }
+        genres = g
+        if (pilih == null) pilih = g.firstOrNull()
+        if (g.isEmpty()) galat = "Sumber ini tidak menyediakan daftar genre"
+    }
+
+    suspend fun muat(genre: SourceGenre, page: Int) {
+        memuat = true
+        val hasil = withContext(Dispatchers.IO) { runCatching { engine.catalog(genre.slug, page) }.getOrDefault(emptyList()) }
+        items = if (page == 1) hasil else items + hasil
+        halaman = page
+        habis = hasil.size < 24
+        memuat = false
+    }
+
+    LaunchedEffect(pilih) {
+        val g = pilih ?: return@LaunchedEffect
+        galat = null
+        items = emptyList()
+        habis = false
+        gridState.scrollToItem(0)
+        muat(g, 1)
+    }
+
+    // Halaman berikutnya: dipicu saat 6 kartu terakhir sudah tampak.
+    LaunchedEffect(gridState, items.size, habis, memuat, pilih) {
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { akhir ->
+                val g = pilih ?: return@collect
+                if (!memuat && !habis && items.isNotEmpty() && akhir >= items.size - 6) {
+                    muat(g, halaman + 1)
+                }
+            }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onBack) { Text("‹") }
+            Text(
+                "Jelajah",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, contentDescription = "Cari") }
+            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, contentDescription = "Setelan") }
+        }
+
+        if (genres.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                genres.forEach { g ->
+                    val aktif = g.slug == pilih?.slug
+                    Text(
+                        g.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (aktif) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (aktif) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable { pilih = g }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        when {
+            galat != null && items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(galat!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            items.isEmpty() && memuat -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                state = gridState,
+                contentPadding = PaddingValues(
+                    start = 20.dp, end = 20.dp, top = 8.dp,
+                    bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+                        .asPaddingValues().calculateBottomPadding() + 24.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                gridItems(items, key = { it.id.ifBlank { it.slug } }) { item ->
+                    Column(Modifier.clickable { onOpen(item.id.ifBlank { item.slug }) }) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(ListCardShape)) {
+                            if (item.poster.isNotBlank()) {
+                                NetImage(item.poster, Modifier.fillMaxSize(), item.title, ContentScale.Crop)
+                            }
+                        }
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+                if (memuat) {
+                    item { Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                }
+            }
+        }
+    }
+}
+
 /** Kepala detail: sama seperti layar Anime (backdrop + poster menumpuk + judul + meta). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -805,8 +968,8 @@ private fun DetailHeader(
                     Modifier
                         .width(116.dp)
                         .aspectRatio(2f / 3f)
-                        .shadow(24.dp, MaterialTheme.shapes.medium)
-                        .clip(MaterialTheme.shapes.medium),
+                        .shadow(16.dp, RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.dp)),
                     d.title,
                     ContentScale.Crop,
                 )

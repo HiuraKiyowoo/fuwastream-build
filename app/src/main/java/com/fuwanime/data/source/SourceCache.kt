@@ -12,6 +12,8 @@ object SourceCache {
 
     private val beranda = HashMap<String, Entri<SourceHome>>()
     private val detail = HashMap<String, Entri<SourceDetail>>()
+    private val genre = HashMap<String, Entri<List<SourceGenre>>>()
+    private val katalog = HashMap<String, Entri<List<SourceItem>>>()
 
     @Synchronized
     fun beranda(id: String): SourceHome? = beranda[id]?.takeIf { masihSegar(it.waktu) }?.nilai
@@ -27,6 +29,22 @@ object SourceCache {
     @Synchronized
     fun simpanDetail(kunci: String, nilai: SourceDetail) {
         detail[kunci] = Entri(nilai, System.currentTimeMillis())
+    }
+
+    @Synchronized
+    fun daftar(kunci: String): List<SourceItem>? = katalog[kunci]?.takeIf { masihSegar(it.waktu) }?.nilai
+
+    @Synchronized
+    fun simpanDaftar(kunci: String, nilai: List<SourceItem>) {
+        katalog[kunci] = Entri(nilai, System.currentTimeMillis())
+    }
+
+    @Synchronized
+    fun daftarGenre(kunci: String): List<SourceGenre>? = genre[kunci]?.takeIf { masihSegar(it.waktu) }?.nilai
+
+    @Synchronized
+    fun simpanGenre(kunci: String, nilai: List<SourceGenre>) {
+        genre[kunci] = Entri(nilai, System.currentTimeMillis())
     }
 
     /** Buang cache satu sumber (dipakai tombol "Coba lagi"). */

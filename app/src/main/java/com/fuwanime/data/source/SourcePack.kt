@@ -84,6 +84,12 @@ data class SourceHome(
 data class SourceChip(val label: String, val value: String)
 
 /** Detail satu judul; satu bentuk untuk semua kategori. */
+data class SourceGenre(
+    val slug: String,
+    val name: String,
+    val count: Int = 0,
+)
+
 data class SourceDetail(
     val slug: String,
     val title: String,

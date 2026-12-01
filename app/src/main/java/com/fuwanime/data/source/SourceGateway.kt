@@ -20,4 +20,10 @@ interface SourceGateway {
 
     /** Cari judul; dipakai kalau layar pencarian sumber dipakai. */
     fun search(query: String): List<SourceItem>
+
+    /** Genre untuk layar Jelajah; kosong kalau sumber tidak menyediakannya. */
+    fun genres(): List<SourceGenre> = emptyList()
+
+    /** Katalog satu genre, satu halaman (24 item). Kosong kalau tidak didukung. */
+    fun catalog(genreSlug: String, page: Int): List<SourceItem> = emptyList()
 }

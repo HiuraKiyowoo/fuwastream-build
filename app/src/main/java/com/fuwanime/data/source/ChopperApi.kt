@@ -256,4 +256,38 @@ class ChopperApi(
         }
         return out
     }
+
+    /** /genre → 119 genre bertaxonomy "genre" (dipakai layar Jelajah). */
+    override fun genres(): List<SourceGenre> {
+        val cacheKey = "${pack.id}|api|genres"
+        SourceCache.daftarGenre(cacheKey)?.let { return it }
+        val d = data(get("/genre"))
+        val out = ArrayList<SourceGenre>()
+        d.optJSONArray("items")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val slug = o.optString("slug")
+                val nama = o.optString("name")
+                if (slug.isBlank() || nama.isBlank()) continue
+                if (!o.optString("taxonomy").equals("genre", true)) continue
+                out += SourceGenre(slug = slug, name = nama, count = o.optInt("count", 0))
+            }
+        }
+        val hasil = out.sortedBy { it.name.lowercase() }
+        SourceCache.simpanGenre(cacheKey, hasil)
+        return hasil
+    }
+
+    /** /anime?genre=<slug>&page=N → 24 kartu per halaman. */
+    override fun catalog(genreSlug: String, page: Int): List<SourceItem> {
+        val cacheKey = "${pack.id}|api|katalog|$genreSlug|$page"
+        SourceCache.daftar(cacheKey)?.let { return it }
+        val d = data(get("/anime", "?genre=" + java.net.URLEncoder.encode(genreSlug, "UTF-8") + "&page=$page"))
+        val out = ArrayList<SourceItem>()
+        d.optJSONArray("items")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out += item(it) }
+        }
+        SourceCache.simpanDaftar(cacheKey, out)
+        return out
+    }
 }

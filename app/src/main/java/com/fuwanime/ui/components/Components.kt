@@ -330,7 +330,7 @@ val ImageScrim = Color(0xFF0B0A0F)
 val ListCardShape = RoundedCornerShape(6.dp)
 
 /** Bingkai kartu besar di carousel beranda: lebih bulat dari kartu daftar, tapi tidak selebar theme.large. */
-val HeroCardShape = RoundedCornerShape(12.dp)
+val HeroCardShape = RoundedCornerShape(8.dp)
 
 /** Fully rounded primary badge for newly aired titles. */
 @Composable
