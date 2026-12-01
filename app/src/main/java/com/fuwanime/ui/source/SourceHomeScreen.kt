@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,7 +30,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.toArgb
+import androidx.palette.graphics.Palette
+import com.fuwanime.ui.detail.lighten
+import com.fuwanime.ui.detail.onColorFor
+import com.fuwanime.ui.detail.posterTint
+import com.fuwanime.util.loadBitmap
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
@@ -39,6 +49,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.alpha
+import com.fuwanime.FuwaApp
+import com.fuwanime.data.Episode
+import com.fuwanime.data.local.WatchHistoryEntity
+import com.fuwanime.util.remainingLabel
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -118,6 +133,12 @@ private data class Play(
     val judul: String = "",
     /** Alasan stream gagal diambil, ditampilkan di layar pemutar. */
     val catatan: String? = null,
+    // Konteks histori: supaya pemutar bisa menyimpan progres dan detail bisa "Lanjut ...".
+    val episodeId: String = "",
+    val episodeLabel: String = "",
+    val seriId: String = "",
+    val seriJudul: String = "",
+    val poster: String = "",
 )
 
 /**
@@ -175,18 +196,24 @@ fun SourceHomeScreen(
             .collect { (i, o) -> if (i == 0 && o <= 4) switch.visible = true }
     }
 
-    val putar: (SourceEpisode, String) -> Unit = { ep, judul ->
+    val putar: (SourceEpisode, String, String) -> Unit = { ep, judul, poster ->
         scope.launch {
             val hasil = withContext(Dispatchers.IO) {
                 val stream = runCatching { engine.streamUrl(ep.id.ifBlank { ep.slug }) }.getOrNull()
                 if (stream != null) {
-                    Play(stream.first, stream.second, judul = judul)
+                    Play(
+                        stream.first, stream.second, judul = judul,
+                        episodeId = ep.id.ifBlank { ep.slug }, episodeLabel = ep.label,
+                        seriId = "src:" + pack.id + ":" + (bukaSlug ?: ""), seriJudul = judul, poster = poster,
+                    )
                 } else {
                     Play(
                         url = null,
                         web = runCatching { engine.playPage(ep.id.ifBlank { ep.slug }) }.getOrNull(),
                         judul = judul,
                         catatan = engine.pesanGagal,
+                        episodeId = ep.id.ifBlank { ep.slug }, episodeLabel = ep.label,
+                        seriId = "src:" + pack.id + ":" + (bukaSlug ?: ""), seriJudul = judul, poster = poster,
                     )
                 }
             }
@@ -226,7 +253,32 @@ fun SourceHomeScreen(
             when (tujuan) {
                 "putar" -> {
                     val p = play
-                    if (p != null) SourcePlayer(p, onBack = { play = null })
+                    if (p != null) {
+                        val ctxP = LocalContext.current
+                        val library = remember { (ctxP.applicationContext as FuwaApp).container.libraryRepository }
+                        val simpanScope = rememberCoroutineScope()
+                        SourcePlayer(
+                            p,
+                            onBack = { play = null },
+                            onProgress = { pos, dur ->
+                                if (p.episodeId.isNotBlank() && dur > 0) {
+                                    val a = Anime(
+                                        id = p.seriId,
+                                        title = p.seriJudul.ifBlank { p.judul },
+                                        poster = p.poster,
+                                        cover = p.poster,
+                                    )
+                                    val e = Episode(
+                                        id = p.episodeId,
+                                        number = p.episodeLabel,
+                                        title = p.episodeLabel,
+                                        thumbnail = p.poster,
+                                    )
+                                    simpanScope.launch { library.saveProgress(a, e, pos, dur) }
+                                }
+                            },
+                        )
+                    }
                 }
 
                 "semua" -> {
@@ -252,7 +304,7 @@ fun SourceHomeScreen(
                         pack = pack,
                         slug = slug,
                         onBack = { bukaSlug = null },
-                        onPlay = { ep, judul -> putar(ep, judul) },
+                        onPlay = { ep, judul, poster -> putar(ep, judul, poster) },
                         onOpen = { bukaSlug = it },
                         onSearch = onSearch,
                         onSettings = onSettings,
@@ -469,7 +521,7 @@ fun SourceDetailScreen(
     pack: SourcePack,
     slug: String,
     onBack: () -> Unit,
-    onPlay: (SourceEpisode, String) -> Unit,
+    onPlay: (SourceEpisode, String, String) -> Unit,
     onOpen: (String) -> Unit,
     onSearch: () -> Unit = {},
     onSettings: () -> Unit = {},
@@ -482,6 +534,26 @@ fun SourceDetailScreen(
     var loading by remember(slug) { mutableStateOf(true) }
     var error by remember(slug) { mutableStateOf<String?>(null) }
 
+    // Histori tonton dipakai untuk tombol "Lanjut ..." — persis perilaku layar Anime.
+    val konteks = LocalContext.current
+    val library = remember { (konteks.applicationContext as FuwaApp).container.libraryRepository }
+    var resumeId by remember(slug) { mutableStateOf<String?>(null) }
+    var resumePosisi by remember(slug) { mutableStateOf(0L) }
+    var resumeDurasi by remember(slug) { mutableStateOf(0L) }
+    LaunchedEffect(slug, detail?.items?.size) {
+        val items = detail?.items.orEmpty()
+        if (items.isEmpty()) return@LaunchedEffect
+        var terbaru: WatchHistoryEntity? = null
+        for (ep in items) {
+            val h = runCatching { library.historyEntry(ep.id.ifBlank { ep.slug }) }.getOrNull() ?: continue
+            if (terbaru == null || h.updatedAt > terbaru.updatedAt) terbaru = h
+        }
+        val b = terbaru
+        resumeId = b?.episodeId
+        resumePosisi = b?.positionMs ?: 0L
+        resumeDurasi = b?.durationMs ?: 0L
+    }
+
     LaunchedEffect(slug) {
         loading = true
         error = null
@@ -490,6 +562,19 @@ fun SourceDetailScreen(
             .onFailure { error = it.message ?: "Gagal memuat detail" }
         loading = false
     }
+
+    // Warna aksen dari poster, persis layar Anime: dipakai untuk wash header dan tombol utama.
+    // Tanpa ini halaman detail sumber terlihat "monokrom hardcore" dibanding detail Anime.
+    val posterUrl = posterAwal.ifBlank { detail?.poster.orEmpty() }
+    val tint by produceState<Color?>(null, posterUrl) {
+        value = if (posterUrl.isBlank()) null else {
+            loadBitmap(konteks, posterUrl, 64)?.let { bmp ->
+                val p = withContext(Dispatchers.Default) { Palette.from(bmp).generate() }
+                posterTint(p.darkVibrantSwatch?.rgb, p.vibrantSwatch?.rgb, p.dominantSwatch?.rgb)?.let { Color(it) }
+            }
+        }
+    }
+    val headerTint by animateColorAsState(tint ?: Color.Transparent, label = "srcPosterTint")
 
     val d = detail
     Column(Modifier.fillMaxSize()) {
@@ -551,17 +636,55 @@ fun SourceDetailScreen(
                         .asPaddingValues().calculateBottomPadding() + 88.dp,
                 ),
             ) {
-                item("kepala") { DetailHeader(d, posterAwal.ifBlank { d.poster }, (d.tags + tagKartu).distinct()) }
+                item("kepala") { DetailHeader(d, posterAwal.ifBlank { d.poster }, (d.tags + tagKartu).distinct(), headerTint) }
 
-                // Tombol utama tepat di bawah header, seperti layar Anime ("Lanjut EP 8").
+                // Tombol utama tepat di bawah header, mengikuti layar Anime: ikon putar,
+                // "Lanjut <episode>" kalau ada progres, plus sisa menit di baris kedua.
                 item("cta") {
-                    Button(
-                        onClick = { onPlay(d.items.first(), d.title) },
-                        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                    val posterCta = posterAwal.ifBlank { d.poster }
+                    val target = d.items.firstOrNull { it.id.ifBlank { it.slug } == resumeId } ?: d.items.first()
+                    val lanjut = resumeId != null && resumeDurasi > 0 && resumePosisi > 0
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            if (d.items.size > 1) "Putar ${d.items.first().label}" else d.items.first().label,
-                        )
+                        Button(
+                            onClick = { onPlay(target, d.title, posterCta) },
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            colors = tint?.let { c ->
+                                val container = lighten(c.toArgb())
+                                ButtonDefaults.buttonColors(
+                                    containerColor = Color(container),
+                                    contentColor = Color(onColorFor(container)),
+                                )
+                            } ?: ButtonDefaults.buttonColors(),
+                            modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    if (lanjut) "Lanjut ${target.label}" else "Putar ${target.label}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (lanjut) {
+                                    remainingLabel(konteks.resources, resumePosisi, resumeDurasi)?.let { sisa ->
+                                        Text(
+                                            sisa,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            modifier = Modifier.alpha(0.75f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -616,7 +739,7 @@ fun SourceDetailScreen(
                 if (d.items.size > 1) {
                     item("label") { SectionHeader(title = pack.itemLabel) }
                     itemsIndexed(d.items) { i, ep ->
-                        EpisodeRowSource(posterAwal.ifBlank { d.poster }, ep, d.title) { onPlay(ep, d.title) }
+                        EpisodeRowSource(posterAwal.ifBlank { d.poster }, ep, d.title) { onPlay(ep, d.title, posterAwal.ifBlank { d.poster }) }
                     }
                 }
 
@@ -629,7 +752,12 @@ fun SourceDetailScreen(
 /** Kepala detail: sama seperti layar Anime (backdrop + poster menumpuk + judul + meta). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailHeader(d: SourceDetail, poster: String = d.poster, tags: List<String> = d.tags) {
+private fun DetailHeader(
+    d: SourceDetail,
+    poster: String = d.poster,
+    tags: List<String> = d.tags,
+    tint: Color = Color.Transparent,
+) {
     val bg = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxWidth()) {
         if (poster.isNotBlank()) {
@@ -642,7 +770,14 @@ private fun DetailHeader(d: SourceDetail, poster: String = d.poster, tags: List<
             Box(
                 Modifier
                     .matchParentSize()
-                    .background(Brush.verticalGradient(0f to Color.Transparent, 0.75f to bg, 1f to bg)),
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.62f to tint.copy(alpha = 0.55f),
+                            0.82f to bg,
+                            1f to bg,
+                        ),
+                    ),
             )
         }
         Row(
@@ -798,7 +933,7 @@ private fun SourceItem.asAnime() = Anime(
 
 /** Pemutar: pengalaman sama dengan Anime (judul + kembali di atas, kontrol bawaan player). */
 @Composable
-private fun SourcePlayer(play: Play, onBack: () -> Unit) {
+private fun SourcePlayer(play: Play, onBack: () -> Unit, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
     var pakaiWeb by remember(play.url, play.web) { mutableStateOf(play.url == null) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
@@ -808,7 +943,7 @@ private fun SourcePlayer(play: Play, onBack: () -> Unit) {
                     Text("‹ Kembali", color = Color.White)
                 }
             }
-            play.url != null -> ExoPlayerBox(play, onBack) { if (play.web != null) pakaiWeb = true }
+            play.url != null -> ExoPlayerBox(play, onBack, onProgress) { if (play.web != null) pakaiWeb = true }
             else -> Column(
                 Modifier.fillMaxSize().padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -836,7 +971,7 @@ private fun SourcePlayer(play: Play, onBack: () -> Unit) {
  * dengan padding 32/12. Auto-hide 3,5 s, ketuk untuk memunculkan lagi.
  */
 @Composable
-private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onGagal: () -> Unit) {
+private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long) -> Unit = { _, _ -> }, onGagal: () -> Unit) {
     val ctx = LocalContext.current
     var gagal by remember(play.url) { mutableStateOf(false) }
     var tampil by remember { mutableStateOf(true) }
@@ -871,15 +1006,25 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onGagal: () -> Unit) {
         }
         player.addListener(listener)
         onDispose {
+            val p = player.currentPosition
+            val d = player.duration
+            if (d > 0 && p > 0) onProgress(p, d)
             player.removeListener(listener)
             player.release()
         }
     }
+    var simpanTerakhir by remember { mutableStateOf(-1L) }
     LaunchedEffect(player) {
         while (true) {
             posisi = player.currentPosition.coerceAtLeast(0L)
             durasi = player.duration.coerceAtLeast(0L)
             sedangMain = player.isPlaying
+            // Tiap ~5 detik, sama seperti pemutar Anime: cukup rapat untuk "Lanjut", cukup jarang
+            // untuk tidak menulis DB tiap 500 ms.
+            if (durasi > 0 && kotlin.math.abs(posisi - simpanTerakhir) >= 5_000L) {
+                simpanTerakhir = posisi
+                onProgress(posisi, durasi)
+            }
             delay(500)
         }
     }
