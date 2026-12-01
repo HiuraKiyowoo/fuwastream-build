@@ -21,6 +21,9 @@ interface SourceGateway {
     /** Cari judul; dipakai kalau layar pencarian sumber dipakai. */
     fun search(query: String): List<SourceItem>
 
+    /** Notifikasi/announcement dari sumber; kosong kalau endpoint tidak ada. */
+    fun notifications(): List<SourceNotice> = emptyList()
+
     /** Genre untuk layar Jelajah; kosong kalau sumber tidak menyediakannya. */
     fun genres(): List<SourceGenre> = emptyList()
 

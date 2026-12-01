@@ -7,6 +7,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,7 +37,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material3.FilledTonalIconButton
+import com.fuwanime.ui.components.AddToListDialog
+import androidx.compose.foundation.BorderStroke
 import com.fuwanime.data.source.SourceGenre
+import com.fuwanime.data.source.SourceNotice
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton as M3TextButton
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.material3.Button
@@ -61,6 +71,7 @@ import com.fuwanime.data.Episode
 import com.fuwanime.data.local.WatchHistoryEntity
 import com.fuwanime.util.remainingLabel
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -176,6 +187,11 @@ fun SourceHomeScreen(
     var lihatSemua by remember { mutableStateOf<SourceSection?>(null) }
     var play by remember { mutableStateOf<Play?>(null) }
     var jelajah by remember { mutableStateOf(false) }
+    var notifikasi by remember { mutableStateOf<List<SourceNotice>>(emptyList()) }
+    var dialogNotif by remember { mutableStateOf(false) }
+    LaunchedEffect(pack.id) {
+        notifikasi = withContext(Dispatchers.IO) { runCatching { engine.notifications() }.getOrDefault(emptyList()) }
+    }
 
     LaunchedEffect(pack.id) {
         loading = true
@@ -332,6 +348,28 @@ fun SourceHomeScreen(
                 }
 
                 else -> Box(Modifier.fillMaxSize()) {
+                if (dialogNotif) {
+                    AlertDialog(
+                        onDismissRequest = { dialogNotif = false },
+                        title = { Text("Notifikasi sumber") },
+                        text = {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                notifikasi.forEach { n ->
+                                    Text(n.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    if (n.body.isNotBlank()) {
+                                        Text(
+                                            n.body,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { M3TextButton(onClick = { dialogNotif = false }) { Text("Tutup") } },
+                    )
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().nestedScroll(nested),
@@ -385,6 +423,18 @@ fun SourceHomeScreen(
                                     .clickable { jelajah = true }
                                     .padding(horizontal = 16.dp, vertical = 8.dp),
                             )
+                            if (notifikasi.isNotEmpty()) {
+                                Text(
+                                    "Notifikasi ${notifikasi.size}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.tertiaryContainer)
+                                        .clickable { dialogNotif = true }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
                         }
                     }
                     if (isi == null || (loading && isi.sections.isEmpty())) {
@@ -584,6 +634,12 @@ fun SourceDetailScreen(
     // Histori tonton dipakai untuk tombol "Lanjut ..." — persis perilaku layar Anime.
     val konteks = LocalContext.current
     val library = remember { (konteks.applicationContext as FuwaApp).container.libraryRepository }
+    val koleksiRepo = remember { (konteks.applicationContext as FuwaApp).container.collectionListRepository }
+    val daftarKoleksi by koleksiRepo.lists.collectAsState(initial = emptyList())
+    val idKoleksi = "src:" + pack.id + ":" + slug
+    val keanggotaan by koleksiRepo.memberships("anime", idKoleksi).collectAsState(initial = emptySet())
+    var dialogKoleksi by remember { mutableStateOf(false) }
+    val scopeKoleksi = rememberCoroutineScope()
     var resumeId by remember(slug) { mutableStateOf<String?>(null) }
     var resumePosisi by remember(slug) { mutableStateOf(0L) }
     var resumeDurasi by remember(slug) { mutableStateOf(0L) }
@@ -732,6 +788,21 @@ fun SourceDetailScreen(
                                 }
                             }
                         }
+                        Spacer(Modifier.width(12.dp))
+                        // Koleksi: sama seperti tombol "tambah ke daftar" di detail Anime.
+                        FilledTonalIconButton(
+                            onClick = { dialogKoleksi = true },
+                            modifier = Modifier
+                                .size(52.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlaylistAdd,
+                                contentDescription = "Tambah ke koleksi",
+                                tint = if (keanggotaan.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 
@@ -802,6 +873,30 @@ fun SourceDetailScreen(
                     item("label") { SectionHeader(title = pack.itemLabel) }
                     itemsIndexed(d.items) { i, ep ->
                         EpisodeRowSource(posterAwal.ifBlank { d.poster }, ep, d.title) { onPlay(ep, d.title, posterAwal.ifBlank { d.poster }) }
+                    }
+                }
+                if (dialogKoleksi) {
+                    item("dialog-koleksi") {
+                        AddToListDialog(
+                            lists = daftarKoleksi,
+                            checkedIds = keanggotaan,
+                            onToggle = { listId, add ->
+                                scopeKoleksi.launch {
+                                    if (add) {
+                                        koleksiRepo.addItem(listId, "anime", idKoleksi, d.title, posterAwal.ifBlank { d.poster })
+                                    } else {
+                                        koleksiRepo.removeItem(listId, "anime", idKoleksi)
+                                    }
+                                }
+                            },
+                            onCreate = { nama, emoji ->
+                                scopeKoleksi.launch {
+                                    val id = koleksiRepo.createList(nama, emoji)
+                                    if (id > 0) koleksiRepo.addItem(id, "anime", idKoleksi, d.title, posterAwal.ifBlank { d.poster })
+                                }
+                            },
+                            onDismiss = { dialogKoleksi = false },
+                        )
                     }
                 }
 

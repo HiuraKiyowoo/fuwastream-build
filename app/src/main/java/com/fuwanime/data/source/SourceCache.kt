@@ -13,6 +13,8 @@ object SourceCache {
     private val beranda = HashMap<String, Entri<SourceHome>>()
     private val detail = HashMap<String, Entri<SourceDetail>>()
     private val genre = HashMap<String, Entri<List<SourceGenre>>>()
+    /** kunci (id atau slug, juga id episode) → "anime" | "jav" | "comic". */
+    private val jenis = HashMap<String, String>()
     private val katalog = HashMap<String, Entri<List<SourceItem>>>()
 
     @Synchronized
@@ -45,6 +47,14 @@ object SourceCache {
     @Synchronized
     fun simpanGenre(kunci: String, nilai: List<SourceGenre>) {
         genre[kunci] = Entri(nilai, System.currentTimeMillis())
+    }
+
+    @Synchronized
+    fun jenis(kunci: String): String? = jenis[kunci]
+
+    @Synchronized
+    fun simpanJenis(kunci: String, family: String) {
+        if (kunci.isNotBlank() && family.isNotBlank()) jenis[kunci] = family
     }
 
     /** Buang cache satu sumber (dipakai tombol "Coba lagi"). */

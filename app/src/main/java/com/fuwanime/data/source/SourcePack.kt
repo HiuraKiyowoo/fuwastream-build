@@ -66,6 +66,8 @@ data class SourceItem(
     val subtitle: String = "",
     /** Jumlah tayangan (0 = tidak diketahui). */
     val views: Long = 0,
+    /** Jenis asli dari API: "anime" | "jav" | "comic" (menentukan endpoint detail/playback). */
+    val family: String = "",
 )
 
 /** Satu section beranda (judul + kartu). */
@@ -84,6 +86,13 @@ data class SourceHome(
 data class SourceChip(val label: String, val value: String)
 
 /** Detail satu judul; satu bentuk untuk semua kategori. */
+data class SourceNotice(
+    val title: String,
+    val body: String = "",
+    val date: String = "",
+    val unread: Boolean = true,
+)
+
 data class SourceGenre(
     val slug: String,
     val name: String,

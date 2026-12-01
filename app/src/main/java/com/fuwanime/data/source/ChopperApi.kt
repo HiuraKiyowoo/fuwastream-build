@@ -94,14 +94,22 @@ class ChopperApi(
                 arr.optJSONObject(i)?.optString("label")?.takeIf { it.isNotBlank() }?.let { badges += it }
             }
         }
+        val id = o.optString("id")
+        val slug = o.optString("slug")
+        val family = o.optString("type")
+        // Ingat jenisnya: detail/playback butuh jalur yang benar (/anime, /jav, /comic) dan hanya
+        // menerima id numerik — slug selalu 404.
+        SourceCache.simpanJenis(id, family)
+        SourceCache.simpanJenis(slug, family)
         return SourceItem(
-            id = o.optString("id"),
-            slug = o.optString("slug"),
+            id = id,
+            slug = slug,
             title = o.optString("title"),
             poster = o.optString("poster"),
             subtitle = o.optString("subtitle").let { if (it == "null") "" else it },
             views = o.optString("views").toLongOrNull() ?: o.optLong("views", 0),
             tags = badges.distinct(),
+            family = family,
         )
     }
 
@@ -111,9 +119,9 @@ class ChopperApi(
         val cacheKey = "${pack.id}|api|$kunci"
         SourceCache.detail(cacheKey)?.let { return it }
 
-        // Jenis diketahui dari daftar beranda (anime/jav/comic); fallback: coba berurutan.
-        val jenis = jenisDari(kunci)
-        val d = data(get("/$jenis/$kunci"))
+        // Jenis diambil dari ingatan (diisi saat kartu/pencarian diparse), lalu dicoba berurutan.
+        // Endpoint hanya menerima id numerik; slug selalu 404.
+        val (jenis, d) = muatDetail(kunci)
 
         val judul = d.optString("title").ifBlank { kunci }
         val poster = d.optString("poster").ifBlank { d.optString("cover") }
@@ -146,8 +154,10 @@ class ChopperApi(
             for (i in 0 until arr.length()) {
                 val e = arr.optJSONObject(i) ?: continue
                 val nomor = e.optString("number")
+                val epId = e.optString("id")
+                SourceCache.simpanJenis(epId, jenis)
                 items += SourceEpisode(
-                    id = e.optString("id"),
+                    id = epId,
                     slug = e.optString("slug"),
                     label = "Episode $nomor",
                     number = nomor.toFloatOrNull() ?: 0f,
@@ -197,6 +207,24 @@ class ChopperApi(
     }
 
     /** Jenis konten untuk sebuah id: dari cache beranda, fallback "anime". */
+    /**
+     * Detail harus memakai jalur jenis yang benar (/anime, /jav, /comic) dan id numerik. Urutan
+     * percobaan: jenis yang diingat → tebakan lama dari tag beranda → anime, jav, comic.
+     */
+    private fun muatDetail(kunci: String): Pair<String, org.json.JSONObject> {
+        val kandidat = (listOfNotNull(SourceCache.jenis(kunci), jenisDari(kunci)) + listOf("anime", "jav", "comic"))
+            .filter { it.isNotBlank() }
+            .distinct()
+        for (j in kandidat) {
+            val hasil = runCatching { data(get("/$j/$kunci")) }.getOrNull()
+            if (hasil != null) {
+                SourceCache.simpanJenis(kunci, j)
+                return j to hasil
+            }
+        }
+        throw java.io.IOException("Detail tidak ditemukan untuk $kunci")
+    }
+
     private fun jenisDari(kunci: String): String {
         val dariBeranda = SourceCache.beranda(pack.id)?.let { h ->
             (h.hero + h.sections.flatMap { it.items }).firstOrNull { it.id == kunci }?.tags
@@ -213,7 +241,7 @@ class ChopperApi(
 
     override fun streamUrl(item: String): Pair<String, Map<String, String>>? {
         pesanGagal = null
-        val jenis = jenisDari(item)
+        val jenis = SourceCache.jenis(item) ?: jenisDari(item)
         val jalur = when (jenis) {
             "jav" -> "/jav/$item/playback"
             "comic" -> return null
@@ -253,6 +281,31 @@ class ChopperApi(
         val out = ArrayList<SourceItem>()
         d.optJSONArray("items")?.let { arr ->
             for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out += item(it) }
+        }
+        return out
+    }
+
+    /** Ambil nilai string pertama yang tidak kosong dari beberapa nama kunci. */
+    private fun org.json.JSONObject.firstStr(vararg keys: String): String =
+        keys.firstNotNullOfOrNull { k -> optString(k).takeIf { it.isNotBlank() && it != "null" } } ?: ""
+
+    /** /notification → { items: [...], unread: n }. Bentuk item belum terdokumentasi, jadi dibaca defensif. */
+    override fun notifications(): List<SourceNotice> {
+        val d = runCatching { data(get("/notification")) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<SourceNotice>()
+        d.optJSONArray("items")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val judul = o.firstStr("title", "subject", "name", "heading")
+                val isi = o.firstStr("body", "message", "content", "description")
+                if (judul.isBlank() && isi.isBlank()) continue
+                out += SourceNotice(
+                    title = judul.ifBlank { "Pengumuman" },
+                    body = isi,
+                    date = o.firstStr("created_at", "date", "published_at", "time"),
+                    unread = !o.optBoolean("is_read", false),
+                )
+            }
         }
         return out
     }
