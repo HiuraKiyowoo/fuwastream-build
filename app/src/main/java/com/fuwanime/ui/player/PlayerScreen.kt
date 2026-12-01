@@ -208,8 +208,9 @@ private const val TAG = "FuwaPlayer"
 
 private val Speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
-private fun mediaItem(url: String, np: NowPlaying): MediaItem = MediaItem.Builder()
+private fun mediaItem(url: String, np: NowPlaying, mime: String? = null): MediaItem = MediaItem.Builder()
     .setUri(url)
+    .apply { mime?.let { setMimeType(it) } }
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(np.title)
@@ -466,7 +467,7 @@ fun PlayerRoute(
             playback.firstFrame = true
             return@LaunchedEffect
         }
-        player.setMediaItem(mediaItem(source.url, nowPlaying(res, state.episode, state.anime)), state.startPositionMs.coerceAtLeast(0))
+        player.setMediaItem(mediaItem(source.url, nowPlaying(res, state.episode, state.anime), source.mime), state.startPositionMs.coerceAtLeast(0))
         player.prepare()
         player.playWhenReady = !sleepExpired
     }

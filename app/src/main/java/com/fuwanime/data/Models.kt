@@ -71,6 +71,12 @@ data class StreamSource(
     val url: String,
     val quality: String,
     val server: String,
+    /**
+     * Explicit MIME for the player. ExoPlayer otherwise guesses the media type from the URL
+     * extension alone, which misreads HLS variants that are not named *.m3u8 (Rumble's
+     * "...gaa.tar?r_file=chunklist.m3u8"). Null lets ExoPlayer infer as usual.
+     */
+    val mime: String? = null,
 ) {
     /** Vertical resolution parsed from labels like "720p"; 0 when unknown. */
     val height: Int get() = Regex("""(\d{3,4})""").find(quality)?.value?.toIntOrNull() ?: 0

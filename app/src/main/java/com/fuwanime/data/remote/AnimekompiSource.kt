@@ -370,15 +370,14 @@ class AnimekompiSource(
             variants += height to (if (line.startsWith("http")) line else "$base/$line")
             height = null
         }
-        // ExoPlayer picks the media source from the URL extension — nothing here sets a MIME hint —
-        // so a variant that is not itself named *.m3u8 (Rumble's ".tar" wrapper used by the Premium
-        // server) would be opened as a progressive file and fail with "video gagal diputar".
-        // Hand over the master playlist instead: the HLS parser then loads each variant itself.
-        if (variants.isEmpty() || variants.any { !it.second.substringBefore('?').endsWith(".m3u8", true) }) {
-            val best = variants.mapNotNull { it.first }.maxOrNull()
-            return listOf(StreamSource(master, best?.let { "${it}p" } ?: "Auto", "AK $label"))
+        // Hand the variants over with an explicit HLS MIME: their names are not always *.m3u8
+        // (Premium/Rumble serves "…gaa.tar?r_file=chunklist.m3u8"), and ExoPlayer would open them as
+        // progressive files and fail. The master itself is not usable here either — the Premium one
+        // ends with a dangling EXT-X-STREAM-INF and its parser rejects the playlist.
+        if (variants.isEmpty()) return listOf(StreamSource(master, "Auto", "AK $label", HLS_MIME))
+        return variants.map {
+            StreamSource(it.second, it.first?.let { h -> "${h}p" } ?: "Auto", "AK $label", HLS_MIME)
         }
-        return variants.map { StreamSource(it.second, it.first?.let { h -> "${h}p" } ?: "Auto", "AK $label") }
     }
 
     private fun hostOf(url: String): String =
@@ -487,5 +486,8 @@ class AnimekompiSource(
         private val RUBY_M3U8 = Regex("""https?://[^"'\s\\]+?\.m3u8[^"'\s\\]*""")
         private val RUBY_RESOLUTION = Regex("""RESOLUTION=\d+x(\d+)""")
         private val MECDN_ID = Regex("""[?&]id=([A-Za-z0-9_-]+)""")
+
+        /** Handed to ExoPlayer so it parses these URLs as HLS whatever their extension is. */
+        private const val HLS_MIME = "application/x-mpegURL"
     }
 }
