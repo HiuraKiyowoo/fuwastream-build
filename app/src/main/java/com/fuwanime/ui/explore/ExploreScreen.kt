@@ -72,6 +72,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.fuwanime.ui.source.SourceDetailScreen
+import com.fuwanime.ui.source.SourceExploreScreen
+import com.fuwanime.ui.source.SourcePlayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -131,7 +139,20 @@ fun ExploreRoute(focusSearch: Boolean, onAnimeClick: OpenAnime, onMangaClick: (S
     val state by vm.state.collectAsStateWithLifecycle()
     val recent by vm.recentSearches.collectAsStateWithLifecycle()
     val matureContent by vm.matureContent.collectAsStateWithLifecycle()
-    ExploreScreen(state, recent, matureContent, focusSearch, vm, onAnimeClick, onMangaClick)
+
+    // Sumber kategori lain (Hentai) ikut di Jelajah yang sama: pencarian dan katalognya memakai
+    // gerbang paket sumber, bukan API Anime/Manga.
+    val konteks = LocalContext.current
+    val registry = remember { com.fuwanime.data.source.SourceRegistry(konteks) }
+    val packSumber = remember(registry) { registry.pack("hentaicop") }
+    val gerbang = remember(packSumber?.id) { packSumber?.let { registry.gerbang(it) } }
+
+    ExploreScreen(
+        state, recent, matureContent, focusSearch, vm, onAnimeClick, onMangaClick,
+        gerbang = gerbang,
+        packSumber = packSumber,
+        sumberAktif = matureContent,
+    )
 }
 
 @Composable
@@ -143,7 +164,48 @@ private fun ExploreScreen(
     vm: ExploreViewModel,
     onAnimeClick: OpenAnime,
     onMangaClick: (String) -> Unit,
+    gerbang: com.fuwanime.data.source.SourceGateway? = null,
+    packSumber: com.fuwanime.data.source.SourcePack? = null,
+    sumberAktif: Boolean = false,
 ) {
+    // --- kategori sumber (Hentai) di dalam Jelajah yang sama ---
+    var hentaiHasil by remember { mutableStateOf<List<com.fuwanime.data.source.SourceItem>>(emptyList()) }
+    var hentaiMemuat by remember { mutableStateOf(false) }
+    var sumberSlug by remember { mutableStateOf<String?>(null) }
+    var sumberJelajah by remember { mutableStateOf(false) }
+    var putarSumber by remember { mutableStateOf<com.fuwanime.ui.source.Play?>(null) }
+    val scopeSumber = rememberCoroutineScope()
+    LaunchedEffect(state.filters.query, sumberAktif, gerbang) {
+        val q = state.filters.query.trim()
+        if (!sumberAktif || gerbang == null || q.length < 3) {
+            hentaiHasil = emptyList()
+            hentaiMemuat = false
+            return@LaunchedEffect
+        }
+        hentaiMemuat = true
+        kotlinx.coroutines.delay(400)
+        hentaiHasil = withContext(Dispatchers.IO) {
+            runCatching { gerbang.search(q) }.getOrDefault(emptyList()).take(30)
+        }
+        hentaiMemuat = false
+    }
+    val bukaSumber: (String) -> Unit = { id -> sumberSlug = id }
+    val putarSumberEp: (com.fuwanime.data.source.SourceEpisode, String, String) -> Unit = { ep, judul, _ ->
+        val g = gerbang
+        val kunci = ep.id.ifBlank { ep.slug }
+        if (g != null && kunci.isNotBlank()) {
+            scopeSumber.launch {
+                val stream = withContext(Dispatchers.IO) {
+                    runCatching { g.streamUrl(kunci) }.getOrNull()
+                }
+                if (stream != null) {
+                    putarSumber = com.fuwanime.ui.source.Play(stream.first, stream.second, judul = judul)
+                } else {
+                    putarSumber = com.fuwanime.ui.source.Play(url = null, judul = judul, catatan = g.pesanGagal)
+                }
+            }
+        }
+    }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     var searchFocused by remember { mutableStateOf(false) }
@@ -180,7 +242,14 @@ private fun ExploreScreen(
                 onClear = { vm.clearRecent() },
             )
         } else {
-            ResultsGrid(state, vm, onAnimeClick, onMangaClick, topPad = headerDp)
+            ResultsGrid(
+                state, vm, onAnimeClick, onMangaClick,
+                topPad = headerDp,
+                hentai = if (sumberAktif) hentaiHasil else emptyList(),
+                hentaiMemuat = sumberAktif && hentaiMemuat,
+                onHentaiClick = bukaSumber,
+                onJelajahHentai = { sumberJelajah = true },
+            )
         }
     Column(
         Modifier
@@ -242,6 +311,43 @@ private fun ExploreScreen(
             ResultsHeader(state.filters, vm, onRandom = state.results.takeIf { it.isNotEmpty() }?.let { r -> { pickRandom(r)?.let { onAnimeClick(it, "explore") } } })
         }
     }
+
+    // Back sistem menutup overlay kategori sumber, tidak keluar dari tab Jelajah.
+    androidx.activity.compose.BackHandler(enabled = putarSumber != null || sumberSlug != null || sumberJelajah) {
+        when {
+            putarSumber != null -> putarSumber = null
+            sumberSlug != null -> sumberSlug = null
+            else -> sumberJelajah = false
+        }
+    }
+
+    // Detail judul dari kategori sumber (Hentai) dibuka sebagai overlay di Jelajah yang sama,
+    // supaya klik kartu tetap di tab ini dan pemutar memakai gerbang paket sumber.
+    if (sumberSlug != null && gerbang != null && packSumber != null) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            SourceDetailScreen(
+                engine = gerbang,
+                pack = packSumber,
+                slug = sumberSlug!!,
+                onBack = { sumberSlug = null },
+                onPlay = putarSumberEp,
+                onOpen = { id -> sumberSlug = id },
+            )
+        }
+    }
+    if (sumberJelajah && gerbang != null) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            SourceExploreScreen(
+                engine = gerbang,
+                onBack = { sumberJelajah = false },
+                onOpen = { id ->
+                    sumberJelajah = false
+                    sumberSlug = id
+                },
+            )
+        }
+    }
+    putarSumber?.let { p -> SourcePlayer(p, onBack = { putarSumber = null }) }
     }
 }
 
@@ -414,6 +520,10 @@ private fun ResultsGrid(
     onAnimeClick: OpenAnime,
     onMangaClick: (String) -> Unit,
     topPad: Dp,
+    hentai: List<com.fuwanime.data.source.SourceItem> = emptyList(),
+    hentaiMemuat: Boolean = false,
+    onHentaiClick: (String) -> Unit = {},
+    onJelajahHentai: () -> Unit = {},
 ) {
     val stagger = rememberStaggerState()
     val mangaCaption = mangaStatusLabel()
@@ -429,9 +539,10 @@ private fun ResultsGrid(
     }
 
     val branch = when {
-        state.loading && state.results.isEmpty() && state.mangaResults.isEmpty() -> ResultsBranch.LOADING
-        state.error != null && state.results.isEmpty() && state.mangaResults.isEmpty() -> ResultsBranch.ERROR
-        state.results.isEmpty() && state.mangaResults.isEmpty() && !state.loadingMore && !state.mangaLoading && !state.kuramanimeLoading && !state.animekompiLoading -> ResultsBranch.EMPTY
+        state.loading && state.results.isEmpty() && state.mangaResults.isEmpty() && hentai.isEmpty() -> ResultsBranch.LOADING
+        state.error != null && state.results.isEmpty() && state.mangaResults.isEmpty() && hentai.isEmpty() -> ResultsBranch.ERROR
+        state.results.isEmpty() && state.mangaResults.isEmpty() && hentai.isEmpty() && !hentaiMemuat &&
+            !state.loadingMore && !state.mangaLoading && !state.kuramanimeLoading && !state.animekompiLoading -> ResultsBranch.EMPTY
         else -> ResultsBranch.RESULTS
     }
     Crossfade(branch, animationSpec = tween(Motion.Medium), label = "exploreResults") { shown ->
@@ -497,6 +608,36 @@ private fun ResultsGrid(
                     sharedOrigin = "explore",
                 )
             }
+            if (hentai.isNotEmpty() || hentaiMemuat) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "hentai-header") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Hentai",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onJelajahHentai) { Text("Jelajah") }
+                    }
+                }
+                items(hentai, key = { "hentai-" + it.id.ifBlank { it.slug } }) { item ->
+                    PosterCard(
+                        item.toPosterAnime(),
+                        onClick = { onHentaiClick(item.id.ifBlank { item.slug }) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+                if (hentaiMemuat) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                }
+            }
             if (state.mangaLoading || state.kuramanimeLoading || state.animekompiLoading) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -522,5 +663,13 @@ private fun ResultsGrid(
     }
     }
 }
+
+private fun com.fuwanime.data.source.SourceItem.toPosterAnime() = com.fuwanime.data.Anime(
+    id = id.ifBlank { slug },
+    title = title,
+    poster = poster,
+    cover = poster,
+    year = "",
+)
 
 private enum class ResultsBranch { LOADING, ERROR, EMPTY, RESULTS }

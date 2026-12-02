@@ -143,7 +143,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Hasil pemutaran: URL langsung (ExoPlayer) dan/atau halaman web (cadangan). */
-private data class Play(
+internal data class Play(
     val url: String?,
     val headers: Map<String, String> = emptyMap(),
     val web: String? = null,
@@ -912,7 +912,7 @@ fun SourceDetailScreen(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SourceExploreScreen(
+internal fun SourceExploreScreen(
     engine: SourceGateway,
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
@@ -1245,7 +1245,7 @@ private fun SourceItem.asAnime() = Anime(
 
 /** Pemutar: pengalaman sama dengan Anime (judul + kembali di atas, kontrol bawaan player). */
 @Composable
-private fun SourcePlayer(play: Play, onBack: () -> Unit, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
+internal fun SourcePlayer(play: Play, onBack: () -> Unit, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
     var pakaiWeb by remember(play.url, play.web) { mutableStateOf(play.url == null) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
