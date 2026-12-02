@@ -81,6 +81,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -367,6 +368,8 @@ fun SourceHomeScreen(
                     SectionListScreen(
                         judul = bagian.title,
                         items = bagian.items,
+                        engine = engine,
+                        seksi = bagian,
                         onBack = { lihatSemua = null },
                         onOpen = { bukaSlug = it },
                         onSearch = onSearch,
@@ -529,11 +532,16 @@ fun SourceHomeScreen(
                                     onSeeAll = { lihatSemua = section },
                                 )
                                 androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
+                                val badge = section.items.associate { it.id.ifBlank { it.slug } to labelBadge(it) }
+                                val baru = section.items.filter { it.tags.any { t -> t.equals("BARU", true) } }
+                                    .map { it.id.ifBlank { it.slug } }.toSet()
                                 PosterRow(
                                     items = section.items.map { it.asAnime() },
                                     loading = false,
                                     onClick = { a -> bukaSlug = a.id },
                                     caption = { a -> ket[a.id] },
+                                    badge = { a -> badge[a.id] },
+                                    isNew = { a -> a.id in baru },
                                     origin = "src-" + pack.id + "-" + section.title,
                                 )
                             }
@@ -586,7 +594,50 @@ private fun SectionListScreen(
     onOpen: (String) -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
+    engine: SourceGateway? = null,
+    seksi: SourceSection? = null,
 ) {
+    // "Lihat semua" di app asli memakai see_all + see_all_list, mis. /anime?list=latest atau
+    // /comic?list=popular — bukan cuma 10 kartu dari beranda. Kalau paket mendukung, halaman
+    // berikutnya dimuat saat daftar hampir habis.
+    val bisaHalaman = engine != null && seksi != null && seksi.seeAll.isNotBlank()
+    var daftar by remember(items) { mutableStateOf(items) }
+    var halaman by remember(items) { mutableIntStateOf(1) }
+    var memuat by remember(items) { mutableStateOf(false) }
+    var habis by remember(items) { mutableStateOf(!bisaHalaman || items.size < 24) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(seksi?.id) {
+        if (!bisaHalaman) return@LaunchedEffect
+        memuat = true
+        val hasil = withContext(Dispatchers.IO) {
+            runCatching { engine!!.catalogList(seksi!!.seeAll, seksi.seeAllList, 1) }.getOrDefault(emptyList())
+        }
+        if (hasil.isNotEmpty()) {
+            daftar = hasil
+            habis = hasil.size < 24
+        }
+        memuat = false
+    }
+    val dekatAkhir by remember {
+        derivedStateOf {
+            val terakhir = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            daftar.isNotEmpty() && terakhir >= daftar.size - 6
+        }
+    }
+    LaunchedEffect(dekatAkhir, daftar.size, habis, memuat) {
+        if (!bisaHalaman || !dekatAkhir || memuat || habis) return@LaunchedEffect
+        memuat = true
+        val berikut = halaman + 1
+        val hasil = withContext(Dispatchers.IO) {
+            runCatching { engine!!.catalogList(seksi!!.seeAll, seksi.seeAllList, berikut) }.getOrDefault(emptyList())
+        }
+        if (hasil.isNotEmpty()) {
+            daftar = (daftar + hasil).distinctBy { it.id.ifBlank { it.slug } }
+            halaman = berikut
+        }
+        habis = hasil.size < 24
+        memuat = false
+    }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
@@ -605,13 +656,14 @@ private fun SectionListScreen(
             IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Setelan") }
         }
         LazyColumn(
-            Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
                     .asPaddingValues().calculateBottomPadding() + 24.dp,
             ),
         ) {
-            itemsIndexed(items) { _, item ->
+            itemsIndexed(daftar) { _, item ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -632,11 +684,24 @@ private fun SectionListScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        keterangan(item)?.let {
+                        val barisKet = listOfNotNull(keterangan(item), sisaBadge(item)).joinToString(" · ")
+                        if (barisKet.isNotBlank()) {
                             Text(
-                                it,
+                                barisKet,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        labelBadge(item)?.let { b ->
+                            Text(
+                                b,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.secondaryContainer)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
                         if (item.tags.isNotEmpty()) {
@@ -1215,6 +1280,13 @@ private fun keterangan(item: SourceItem): String? {
     if (item.views > 0) bagian += ringkasAngka(item.views) + " ×"
     return bagian.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
+
+/** Dua badge pertama jadi pil di kartu (mis. "Hentai · Sub"); sisanya masuk keterangan. */
+private fun labelBadge(item: SourceItem): String? =
+    item.tags.take(2).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+
+private fun sisaBadge(item: SourceItem): String? =
+    item.tags.drop(2).takeIf { it.isNotEmpty() }?.joinToString(" · ")
 
 private fun jumlahKartu(n: Int): String = "$n judul"
 

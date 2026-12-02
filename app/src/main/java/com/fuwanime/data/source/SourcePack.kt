@@ -74,6 +74,11 @@ data class SourceItem(
 data class SourceSection(
     val title: String,
     val items: List<SourceItem>,
+    val id: String = "",
+    /** Endpoint jenis untuk "Lihat semua": "anime" | "jav" | "comic". */
+    val seeAll: String = "",
+    /** Daftar yang diminta: "latest" | "popular" | "format-hentai". */
+    val seeAllList: String = "",
 )
 
 /** Isi beranda: hero opsional + section berurutan. */

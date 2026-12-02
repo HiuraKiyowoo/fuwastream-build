@@ -77,7 +77,13 @@ class ChopperApi(
                     heroDariSection = items
                     continue
                 }
-                sections += SourceSection(judul, items)
+                sections += SourceSection(
+                    title = judul,
+                    items = items,
+                    id = id,
+                    seeAll = s.optString("see_all").takeIf { it.isNotBlank() && it != "null" }.orEmpty(),
+                    seeAllList = s.optString("see_all_list").takeIf { it.isNotBlank() && it != "null" }.orEmpty(),
+                )
             }
         }
         val heroBersih = (if (hero.isNotEmpty()) hero else heroDariSection)
@@ -357,6 +363,23 @@ class ChopperApi(
                 )
             }
         }
+        return out
+    }
+
+    /** "Lihat semua" memakai /<jenis>?list=<daftar>&page=N (mis. /anime?list=latest, /comic?list=popular). */
+    override fun catalogList(jenis: String, list: String, page: Int): List<SourceItem> {
+        val cacheKey = "${pack.id}|api|daftar|$jenis|$list|$page"
+        SourceCache.daftar(cacheKey)?.let { return it }
+        val q = buildString {
+            if (list.isNotBlank()) append("?list=").append(java.net.URLEncoder.encode(list, "UTF-8"))
+            append(if (list.isNotBlank()) "&" else "?").append("page=").append(page)
+        }
+        val d = data(get("/$jenis$q"))
+        val out = ArrayList<SourceItem>()
+        d.optJSONArray("items")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out += item(it) }
+        }
+        SourceCache.simpanDaftar(cacheKey, out)
         return out
     }
 

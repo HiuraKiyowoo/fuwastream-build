@@ -30,6 +30,9 @@ interface SourceGateway {
     /** Genre untuk layar Jelajah; kosong kalau sumber tidak menyediakannya. */
     fun genres(): List<SourceGenre> = emptyList()
 
+    /** "Lihat semua": /<jenis>?list=<daftar>&page=N. Kosong kalau tidak didukung. */
+    fun catalogList(jenis: String, list: String, page: Int): List<SourceItem> = emptyList()
+
     /** Katalog satu genre, satu halaman (24 item). Kosong kalau tidak didukung. */
     fun catalog(genreSlug: String, page: Int): List<SourceItem> = emptyList()
 }

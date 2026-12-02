@@ -417,6 +417,8 @@ fun PosterRow(
     /** Shared-poster origin for this row, e.g. "home-popular"; null disables the poster transition. */
     origin: String? = null,
     isNew: (Anime) -> Boolean = { false },
+    /** Pil badge per kartu (mis. "Hentai · Sub"); null menyembunyikan. */
+    badge: (Anime) -> String? = { null },
     highlightId: String? = null,
 ) {
     val stagger = rememberStaggerState()
@@ -436,6 +438,7 @@ fun PosterRow(
                         modifier = Modifier.staggerIn(stagger, anime.id, index),
                         width = 124.dp,
                         caption = caption(anime),
+                        badge = badge(anime),
                         sharedOrigin = origin,
                         isNew = isNew(anime),
                         highlighted = anime.id == highlightId,
