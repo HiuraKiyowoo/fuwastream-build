@@ -1289,7 +1289,12 @@ private fun SourceItem.asAnime() = Anime(
 
 /** Pemutar: pengalaman sama dengan Anime (judul + kembali di atas, kontrol bawaan player). */
 @Composable
-internal fun SourcePlayer(play: Play, onBack: () -> Unit, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
+internal fun SourcePlayer(
+    play: Play,
+    onBack: () -> Unit,
+    onProgress: (Long, Long) -> Unit = { _, _ -> },
+    onPindah: (String) -> Unit = {},
+) {
     var pakaiWeb by remember(play.url, play.web) { mutableStateOf(play.url == null) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
@@ -1299,7 +1304,7 @@ internal fun SourcePlayer(play: Play, onBack: () -> Unit, onProgress: (Long, Lon
                     Text("‹ Kembali", color = Color.White)
                 }
             }
-            play.url != null -> ExoPlayerBox(play, onBack, onProgress) { if (play.web != null) pakaiWeb = true }
+            play.url != null -> ExoPlayerBox(play, onBack, onProgress, onPindah) { if (play.web != null) pakaiWeb = true }
             else -> Column(
                 Modifier.fillMaxSize().padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1328,7 +1333,13 @@ internal fun SourcePlayer(play: Play, onBack: () -> Unit, onProgress: (Long, Lon
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long) -> Unit = { _, _ -> }, onGagal: () -> Unit) {
+private fun ExoPlayerBox(
+    play: Play,
+    onBack: () -> Unit,
+    onProgress: (Long, Long) -> Unit = { _, _ -> },
+    onPindah: (String) -> Unit = {},
+    onGagal: () -> Unit,
+) {
     val ctx = LocalContext.current
     var gagal by remember(play.url) { mutableStateOf(false) }
     var tampil by remember { mutableStateOf(true) }
@@ -1337,6 +1348,10 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
     var sedangMain by remember { mutableStateOf(true) }
     var buffering by remember { mutableStateOf(true) }
     var seret by remember { mutableStateOf<Float?>(null) }
+    // Pemilih kualitas: daftar server dari /playback; ganti varian tanpa menutup pemutar.
+    var varianAktif by remember(play.url) { mutableStateOf(play.varian.firstOrNull()) }
+    var menuKualitas by remember { mutableStateOf(false) }
+    var menuEpisode by remember { mutableStateOf(false) }
 
     val player = remember(play.url) {
         val ds = DefaultHttpDataSource.Factory()
@@ -1346,9 +1361,12 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
             .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
             .build()
     }
-    LaunchedEffect(play.url) {
-        player.setMediaItem(MediaItem.fromUri(play.url!!))
+    LaunchedEffect(play.url, varianAktif?.url) {
+        val url = varianAktif?.url ?: play.url!!
+        player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
+        // Lanjutkan dari posisi terakhir kalau ada (resume_ms dari /playback).
+        if (play.lanjutMs > 0) player.seekTo(play.lanjutMs)
         player.playWhenReady = true
     }
     DisposableEffect(Unit) {
@@ -1475,6 +1493,34 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
                         tint = Color.White,
                     )
                 }
+                if (play.daftarEp.isNotEmpty()) {
+                    Box {
+                        IconButton(onClick = { menuEpisode = true }) {
+                            Icon(Icons.Rounded.PlaylistPlay, "Daftar episode", tint = Color.White)
+                        }
+                        DropdownMenu(expanded = menuEpisode, onDismissRequest = { menuEpisode = false }) {
+                            play.daftarEp.forEach { (id, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(if (id == play.episodeId) "▶ $label" else label) },
+                                    onClick = {
+                                        menuEpisode = false
+                                        if (id != play.episodeId) onPindah(id)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                play.prevId?.let { id ->
+                    IconButton(onClick = { onPindah(id) }) {
+                        Icon(Icons.Rounded.SkipPrevious, "Episode sebelumnya", tint = Color.White)
+                    }
+                }
+                play.nextId?.let { id ->
+                    IconButton(onClick = { onPindah(id) }) {
+                        Icon(Icons.Rounded.SkipNext, "Episode berikutnya", tint = Color.White)
+                    }
+                }
                 var menuKecepatan by remember { mutableStateOf(false) }
                 Box {
                     IconButton(onClick = { menuKecepatan = true }) {
@@ -1525,6 +1571,33 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
                 TransportButton(Icons.Rounded.FastForward, "Maju 10 detik") {
                     player.seekTo(player.currentPosition + 10_000)
                     tampil = true
+                }
+            }
+
+            // Pemilih kualitas: sama seperti daftar '720p·Direkomendasikan / 480p / 1080p' di Anime.
+            if (play.varian.size > 1) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 44.dp)) {
+                    Text(
+                        varianAktif?.let { if (it.name.isNotBlank()) it.name else it.kind.uppercase() } ?: "Kualitas",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .clickable { menuKualitas = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                    DropdownMenu(expanded = menuKualitas, onDismissRequest = { menuKualitas = false }) {
+                        play.varian.forEach { k ->
+                            DropdownMenuItem(
+                                text = { Text(k.name.ifBlank { k.kind.uppercase() } + if (k.id == varianAktif?.id) "  ✓" else "") },
+                                onClick = {
+                                    menuKualitas = false
+                                    varianAktif = k
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
