@@ -21,6 +21,9 @@ interface SourceGateway {
     /** Cari judul; dipakai kalau layar pencarian sumber dipakai. */
     fun search(query: String): List<SourceItem>
 
+    /** Semua server + episode tetangga untuk satu episode; null kalau endpoint tidak ada. */
+    fun playback(item: String): SourcePlayback? = null
+
     /** Notifikasi/announcement dari sumber; kosong kalau endpoint tidak ada. */
     fun notifications(): List<SourceNotice> = emptyList()
 

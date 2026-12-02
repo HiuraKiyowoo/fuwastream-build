@@ -123,6 +123,7 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Slider
@@ -161,6 +162,12 @@ internal data class Play(
     val poster: String = "",
     /** Label server/CDN yang sedang diputar (ditampilkan di bar atas pemutar). */
     val serverLabel: String = "",
+    /** Semua server dari /playback, untuk pemilih kualitas. */
+    val varian: List<com.fuwanime.data.source.SourceServer> = emptyList(),
+    val lanjutMs: Long = 0,
+    val prevId: String? = null,
+    val nextId: String? = null,
+    val daftarEp: List<Pair<String, String>> = emptyList(),
 )
 
 /**
@@ -225,28 +232,59 @@ fun SourceHomeScreen(
     }
 
     val putar: (SourceEpisode, String, String) -> Unit = { ep, judul, poster ->
+        val kunci = ep.id.ifBlank { ep.slug }
         scope.launch {
             val hasil = withContext(Dispatchers.IO) {
-                val stream = runCatching { engine.streamUrl(ep.id.ifBlank { ep.slug }) }.getOrNull()
-                if (stream != null) {
+                val seriId = "src:" + pack.id + ":" + (bukaSlug ?: "")
+                val pb = runCatching { engine.playback(kunci) }.getOrNull()
+                if (pb != null && pb.servers.isNotEmpty()) {
+                    val utama = pb.servers.first()
                     Play(
-                        stream.first, stream.second, judul = judul,
-                        episodeId = ep.id.ifBlank { ep.slug }, episodeLabel = ep.label,
-                        seriId = "src:" + pack.id + ":" + (bukaSlug ?: ""), seriJudul = judul, poster = poster,
-                        serverLabel = stream.first.substringAfter("://", stream.first).substringBefore('/'),
+                        utama.url, engine.streamHeaders(), judul = judul,
+                        episodeId = kunci, episodeLabel = ep.label,
+                        seriId = seriId, seriJudul = judul, poster = poster,
+                        serverLabel = utama.name.ifBlank { utama.url.substringAfter("://", utama.url).substringBefore('/') },
+                        varian = pb.servers,
+                        lanjutMs = pb.resumeMs,
+                        prevId = pb.prevId,
+                        nextId = pb.nextId,
+                        daftarEp = pb.episodes,
                     )
                 } else {
-                    Play(
-                        url = null,
-                        web = runCatching { engine.playPage(ep.id.ifBlank { ep.slug }) }.getOrNull(),
-                        judul = judul,
-                        catatan = engine.pesanGagal,
-                        episodeId = ep.id.ifBlank { ep.slug }, episodeLabel = ep.label,
-                        seriId = "src:" + pack.id + ":" + (bukaSlug ?: ""), seriJudul = judul, poster = poster,
-                    )
+                    val stream = runCatching { engine.streamUrl(kunci) }.getOrNull()
+                    if (stream != null) {
+                        Play(
+                            stream.first, stream.second, judul = judul,
+                            episodeId = kunci, episodeLabel = ep.label,
+                            seriId = seriId, seriJudul = judul, poster = poster,
+                            serverLabel = stream.first.substringAfter("://", stream.first).substringBefore('/'),
+                        )
+                    } else {
+                        Play(
+                            url = null,
+                            web = runCatching { engine.playPage(kunci) }.getOrNull(),
+                            judul = judul,
+                            catatan = engine.pesanGagal,
+                            episodeId = kunci, episodeLabel = ep.label,
+                            seriId = seriId, seriJudul = judul, poster = poster,
+                        )
+                    }
                 }
             }
             play = hasil
+        }
+    }
+
+    // Lompat episode dari dalam pemutar: id episode dari /playback, label dicari di daftar.
+    val pindahEpisode: (String) -> Unit = { id ->
+        val sekarang = play
+        if (sekarang != null) {
+            val label = sekarang.daftarEp.firstOrNull { it.first == id }?.second ?: sekarang.episodeLabel
+            putar(
+                SourceEpisode(id = id, slug = id, label = label),
+                sekarang.seriJudul.ifBlank { sekarang.judul },
+                sekarang.poster,
+            )
         }
     }
 
@@ -1288,6 +1326,7 @@ internal fun SourcePlayer(play: Play, onBack: () -> Unit, onProgress: (Long, Lon
  * transport tengah (mundur 10 s · lingkaran 64dp · maju 10 s) jarak 36dp, bawah slider + waktu
  * dengan padding 32/12. Auto-hide 3,5 s, ketuk untuk memunculkan lagi.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long) -> Unit = { _, _ -> }, onGagal: () -> Unit) {
     val ctx = LocalContext.current
@@ -1353,7 +1392,16 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    // Mode jendela (default) sama seperti pemutar Anime: video 16:9 di atas, info di bawah.
+    // Layar penuh hanya kalau tombolnya ditekan.
+    var penuh by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .then(if (penuh) Modifier.weight(1f) else Modifier.aspectRatio(16f / 9f)),
+        ) {
         AndroidView(
             factory = { v ->
                 PlayerView(v).apply {
@@ -1419,6 +1467,13 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+                IconButton(onClick = { penuh = !penuh }) {
+                    Icon(
+                        if (penuh) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        if (penuh) "Keluar layar penuh" else "Layar penuh",
+                        tint = Color.White,
+                    )
                 }
                 var menuKecepatan by remember { mutableStateOf(false) }
                 Box {
@@ -1523,6 +1578,102 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
                     Text("Pemutar aplikasi ditolak sumber", color = Color.White)
                     Spacer(Modifier.height(8.dp))
                     Button(onClick = onGagal) { Text("Pakai pemutar web") }
+                }
+            }
+        }
+        }
+
+        // Panel di bawah video: judul, episode, kualitas, dan tetangga episode — seperti halaman
+        // pemutar Anime dalam mode potret.
+        if (!penuh) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    play.seriJudul.ifBlank { play.judul },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val sub = listOfNotNull(
+                    play.episodeLabel.takeIf { it.isNotBlank() },
+                    play.serverLabel.takeIf { it.isNotBlank() },
+                ).joinToString(" • ")
+                if (sub.isNotBlank()) {
+                    Text(sub, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f))
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    play.prevId?.let { id ->
+                        Text(
+                            "‹ Sebelumnya",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable { onPindah(id) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                    play.nextId?.let { id ->
+                        Text(
+                            "Berikutnya ›",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable { onPindah(id) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                if (play.varian.size > 1) {
+                    Text("Kualitas", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        play.varian.forEach { k ->
+                            val aktif = k.id == varianAktif?.id
+                            Text(
+                                k.name.ifBlank { k.kind.uppercase() },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (aktif) Color.Black else Color.White,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (aktif) Color.White else Color.White.copy(alpha = 0.16f))
+                                    .clickable { varianAktif = k }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (play.daftarEp.size > 1) {
+                    Text("Episode", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(play.daftarEp) { (id, label) ->
+                            val aktif = id == play.episodeId
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (aktif) Color.Black else Color.White,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (aktif) Color.White else Color.White.copy(alpha = 0.16f))
+                                    .clickable { if (!aktif) onPindah(id) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

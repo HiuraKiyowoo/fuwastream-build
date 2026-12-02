@@ -239,6 +239,56 @@ class ChopperApi(
 
     // ---------------------------------------------------------------- putar
 
+    /**
+     * /playback mengirim lebih dari satu server (HLS + MP4), jumlah subtitel, episode tetangga,
+     * posisi lanjut, dan daftar episode — semuanya dipakai pemutar.
+     */
+    override fun playback(item: String): SourcePlayback? {
+        val jenis = SourceCache.jenis(item) ?: jenisDari(item)
+        if (jenis == "comic") return null
+        val jalur = if (jenis == "jav") "/jav/$item/playback" else "/anime/episode/$item/playback"
+        val d = runCatching { data(get(jalur)) }.getOrNull() ?: return null
+
+        val servers = ArrayList<SourceServer>()
+        d.optJSONArray("servers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url")
+                if (url.isBlank()) continue
+                servers += SourceServer(
+                    id = o.optString("id"),
+                    name = o.optString("name").ifBlank { "Server ${i + 1}" },
+                    kind = o.optString("kind"),
+                    url = url,
+                )
+            }
+        }
+        if (servers.isEmpty()) return null
+
+        val eps = ArrayList<Pair<String, String>>()
+        d.optJSONArray("episodes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isBlank()) continue
+                val nomor = o.optString("number")
+                eps += id to (o.optString("title").ifBlank { "Episode $nomor" })
+            }
+        }
+
+        val prev = d.optJSONObject("prev")?.optString("id")?.takeIf { it.isNotBlank() }
+        val next = d.optJSONObject("next")?.optString("id")?.takeIf { it.isNotBlank() }
+
+        return SourcePlayback(
+            servers = servers,
+            subtitles = d.optJSONArray("subtitles")?.length() ?: 0,
+            prevId = prev,
+            nextId = next,
+            resumeMs = d.optString("resume_ms").toLongOrNull() ?: d.optLong("resume_ms", 0),
+            episodes = eps,
+        )
+    }
+
     override fun streamUrl(item: String): Pair<String, Map<String, String>>? {
         pesanGagal = null
         val jenis = SourceCache.jenis(item) ?: jenisDari(item)

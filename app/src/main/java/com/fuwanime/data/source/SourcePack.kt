@@ -86,6 +86,23 @@ data class SourceHome(
 data class SourceChip(val label: String, val value: String)
 
 /** Detail satu judul; satu bentuk untuk semua kategori. */
+data class SourceServer(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val url: String,
+)
+
+/** Balasan /playback: semua server + subtitel + episode tetangga + posisi lanjut. */
+data class SourcePlayback(
+    val servers: List<SourceServer> = emptyList(),
+    val subtitles: Int = 0,
+    val prevId: String? = null,
+    val nextId: String? = null,
+    val resumeMs: Long = 0,
+    val episodes: List<Pair<String, String>> = emptyList(),
+)
+
 data class SourceNotice(
     val title: String,
     val body: String = "",
