@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.FilledTonalIconButton
 import com.fuwanime.ui.components.AddToListDialog
 import androidx.compose.foundation.BorderStroke
@@ -57,6 +58,8 @@ import com.fuwanime.ui.detail.onColorFor
 import com.fuwanime.ui.detail.posterTint
 import com.fuwanime.util.loadBitmap
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -156,6 +159,8 @@ internal data class Play(
     val seriId: String = "",
     val seriJudul: String = "",
     val poster: String = "",
+    /** Label server/CDN yang sedang diputar (ditampilkan di bar atas pemutar). */
+    val serverLabel: String = "",
 )
 
 /**
@@ -228,6 +233,7 @@ fun SourceHomeScreen(
                         stream.first, stream.second, judul = judul,
                         episodeId = ep.id.ifBlank { ep.slug }, episodeLabel = ep.label,
                         seriId = "src:" + pack.id + ":" + (bukaSlug ?: ""), seriJudul = judul, poster = poster,
+                        serverLabel = stream.first.substringAfter("://", stream.first).substringBefore('/'),
                     )
                 } else {
                     Play(
@@ -1384,7 +1390,7 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
                 ),
             )
 
-            // Bar atas: kembali + judul.
+            // Bar atas mengikuti Controls() Anime: judul + baris episode/server + ikon kanan.
             Row(
                 Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1392,14 +1398,42 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
                 IconButton(onClick = onBack) {
                     Icon(Icons.Rounded.ArrowBack, "Kembali", tint = Color.White)
                 }
-                Text(
-                    play.judul,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        play.seriJudul.ifBlank { play.judul },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val sub = listOfNotNull(
+                        play.episodeLabel.takeIf { it.isNotBlank() },
+                        play.serverLabel.takeIf { it.isNotBlank() },
+                    ).joinToString(" • ")
+                    if (sub.isNotBlank()) {
+                        Text(
+                            sub,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.75f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                var menuKecepatan by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menuKecepatan = true }) {
+                        Icon(Icons.Rounded.Speed, "Kecepatan", tint = Color.White)
+                    }
+                    DropdownMenu(expanded = menuKecepatan, onDismissRequest = { menuKecepatan = false }) {
+                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { k ->
+                            DropdownMenuItem(
+                                text = { Text(if (k == 1f) "Normal" else "${k}x") },
+                                onClick = { player.setPlaybackSpeed(k); menuKecepatan = false },
+                            )
+                        }
+                    }
+                }
             }
 
             // Transport tengah: jarak 36dp, tombol utama lingkaran 64dp (sama seperti Anime).
@@ -1437,6 +1471,21 @@ private fun ExoPlayerBox(play: Play, onBack: () -> Unit, onProgress: (Long, Long
                     player.seekTo(player.currentPosition + 10_000)
                     tampil = true
                 }
+            }
+
+            // Chip kecil di atas slider: sumber/CDN yang sedang diputar (sama seperti label sumber Anime).
+            play.serverLabel.takeIf { it.isNotBlank() }?.let { srv ->
+                Text(
+                    srv,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 32.dp, bottom = 44.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
 
             // Bawah: waktu + slider, padding 32/12 seperti versi layar penuh Anime.
