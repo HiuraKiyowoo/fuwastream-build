@@ -1,8 +1,20 @@
 package com.fuwanime.ui.navigation
 
-import com.fuwanime.ui.player.MiniPlayerOverlay
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import android.view.ViewGroup
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.fuwanime.ui.glass.GlassChromeInset
+import com.fuwanime.ui.glass.GlassTab
+import com.fuwanime.ui.glass.LiquidGlassChrome
+import com.fuwanime.ui.glass.NowPlaying
+import com.fuwanime.ui.glass.glassChromeOuterHeight
+import com.fuwanime.ui.glass.glassFold
+import com.fuwanime.ui.glass.rememberGlassFoldState
+import com.fuwanime.ui.glass.backdrop.backdrops.layerBackdrop
+import com.fuwanime.ui.glass.backdrop.backdrops.rememberLayerBackdrop
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import com.fuwanime.ui.manga.MangaTabScreen
@@ -17,11 +29,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.expandHorizontally
-import com.fuwanime.ui.components.frostedStyle
 import com.fuwanime.ui.components.LocalNavBarPadding
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.HazeState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +38,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.LocalContentColor
@@ -54,6 +61,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -66,8 +74,6 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -77,13 +83,10 @@ import androidx.compose.ui.Modifier
 import com.fuwanime.ui.components.OfflinePill
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -127,7 +130,7 @@ import com.fuwanime.ui.transfer.QrScanRoute
 
 internal object Routes {
     const val HOME = "home"
-    const val EXPLORE = "explore?genre={genre}&focus={focus}"
+    const val EXPLORE = "explore?genre={genre}&focus={focus}&q={q}"
     const val SCHEDULE = "schedule"
     const val LIBRARY = "library"
     const val DETAIL = "detail/{animeId}?from={from}"
@@ -148,8 +151,8 @@ internal object Routes {
 
     fun legal(type: String) = "legal/${Uri.encode(type)}"
 
-    fun explore(genre: String? = null, focus: Boolean = false) =
-        "explore?genre=${Uri.encode(genre.orEmpty())}&focus=$focus"
+    fun explore(genre: String? = null, focus: Boolean = false, query: String = "") =
+        "explore?genre=${Uri.encode(genre.orEmpty())}&focus=$focus&q=${Uri.encode(query)}"
 
     /** [from] names the row the poster was tapped in; it keys the shared poster transition. */
     fun detail(animeId: String, from: String? = null) =
@@ -232,6 +235,22 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
 
     val container = (LocalContext.current.applicationContext as FuwaApp).container
     val mini = container.miniPlayer
+    // The chrome owns no ViewModel, so poll the player it was handed (same 250 ms cadence as
+    // the old mini bar). Only runs while the pill is on screen.
+    var miniProgress by remember { mutableStateOf(0f) }
+    LaunchedEffect(mini.active, destination?.route) {
+        if (!mini.active) return@LaunchedEffect
+        while (true) {
+            val p = container.playbackHolder.player
+            val total = p?.duration ?: 0L
+            miniProgress = if (p != null && total > 0) {
+                (p.currentPosition.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            kotlinx.coroutines.delay(250)
+        }
+    }
     val animeRepository = container.animeRepository
     val netState by container.networkStatus.state.collectAsStateWithLifecycle()
     val openAnime: (Anime, String) -> Unit = { anime, from ->
@@ -243,6 +262,21 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
         nav.navigate(Routes.player(animeId, ep.id, ep.number, thumb, shared))
     }
     val reduceMotion = rememberReduceMotion()
+    val colors = MaterialTheme.colorScheme
+    // Snapshot of the mini player for the chrome's now-playing pill.
+    val miniVideo: @Composable (Modifier) -> Unit = { m ->
+        MiniPlayerSurface(container.playbackHolder.player, m)
+    }
+    val miniState = if (mini.active && destination?.route != Routes.PLAYER) {
+        NowPlaying(
+            title = mini.animeTitle.ifBlank { "Sedang diputar" },
+            subtitle = mini.episodeLabel,
+            progress = miniProgress,
+            thumbnail = listOf(colors.primary.copy(alpha = 0.75f), colors.surfaceContainerHighest),
+        )
+    } else {
+        null
+    }
     val openManga: (String) -> Unit = { nav.navigate(Routes.mangaDetail(it)) }
     // Fresh Explore entry (no restoreState) so the new genre/focus arguments take effect.
     val openExplore: (String?, Boolean) -> Unit = { genre, focus ->
@@ -270,17 +304,6 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
     // Wide screens get a rail beside the content; phones get a bar floating over it, frosted, with lists padded by
     // LocalNavBarPadding so their last items scroll clear of it.
     val rail = useNavRail(LocalConfiguration.current.screenWidthDp)
-    val hazeState = remember { HazeState() }
-    val density = LocalDensity.current
-    var barHeight by remember { mutableStateOf(0.dp) }
-    val colors = MaterialTheme.colorScheme
-    val itemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = colors.primary,
-        selectedTextColor = colors.onSurface,
-        indicatorColor = colors.secondaryContainer,
-        unselectedIconColor = NavInactive,
-        unselectedTextColor = NavInactive,
-    )
     val railColors = NavigationRailItemDefaults.colors(
         selectedIconColor = colors.primary,
         selectedTextColor = colors.onSurface,
@@ -293,6 +316,13 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
     }
     // The Scaffold this replaced set the content colour; without it, plain Text falls back to black.
     CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
+    val foldState = rememberGlassFoldState()
+    // Switching tab shows a different list, usually already at its top: bring the bar back so the
+    // new tab never opens with the chrome stuck collapsed from the previous one.
+    LaunchedEffect(currentTab) { foldState.expand() }
+    // Backdrop for the glass chrome: the content layer is captured by layerBackdrop and
+    // sampled by the pill, which is why the tabs live in a layer of their own above it.
+    val glassBackdrop = rememberLayerBackdrop()
     Row(Modifier.fillMaxSize().background(colors.background)) {
         if (rail) {
             AnimatedVisibility(
@@ -316,7 +346,12 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
             }
         }
         val systemNav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val navPad = navContentPadding(rail, currentTab != null, barHeight.value, systemNav.value).dp
+        // Fold/unfold follows the scroll of whatever list the current tab shows.
+        val navPad = if (!rail && currentTab != null) {
+            glassChromeOuterHeight(miniState != null, foldState.collapsed) + systemNav
+        } else {
+            navContentPadding(rail, currentTab != null, 0f, systemNav.value).dp
+        }
         // Swipe left/right walks the tab bar. Horizontally scrollable children (poster carousels, pagers)
         // consume the drag before this parent sees it, so a carousel swipe never changes the tab.
         val swipeMin = with(LocalDensity.current) { 96.dp.toPx() }
@@ -339,7 +374,14 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
         }
         Box(Modifier.weight(1f).fillMaxHeight()) {
           CompositionLocalProvider(LocalNavBarPadding provides navPad) {
-            Box(Modifier.fillMaxSize().hazeSource(hazeState).then(swipeTabs)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    // Captured once per frame and sampled by the glass chrome.
+                    .layerBackdrop(glassBackdrop)
+                    .glassFold(foldState)
+                    .then(swipeTabs),
+            ) {
             SharedTransitionLayout {
                 CompositionLocalProvider(LocalSharedScope provides this, LocalReduceMotion provides reduceMotion) {
                     NavHost(
@@ -377,11 +419,13 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
                             arguments = listOf(
                                 navArgument("genre") { type = NavType.StringType; defaultValue = "" },
                                 navArgument("focus") { type = NavType.BoolType; defaultValue = false },
+                                navArgument("q") { type = NavType.StringType; defaultValue = "" },
                             ),
                         ) { entry ->
                             Scoped {
                                 ExploreRoute(
                                     focusSearch = entry.arguments?.getBoolean("focus") == true,
+                                    initialQuery = entry.arguments?.getString("q").orEmpty(),
                                     onAnimeClick = openAnime,
                                     onMangaClick = openManga,
                                 )
@@ -523,61 +567,49 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
             }
             }
             // Floats over the tab content just above the bar, so showing it never shifts the layout.
+            // navPad already covers the chrome plus its inset, so no extra 8dp here.
             if (currentTab != null) {
-                OfflinePill(netState, reduceMotion, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp + navPad))
+                OfflinePill(netState, reduceMotion, Modifier.align(Alignment.BottomCenter).padding(bottom = navPad))
             }
-            // In-app floating player: back from the player screen keeps the stream running in this window.
-            // Unscoped overload: inside the Row, the RowScope one would be picked otherwise.
-            androidx.compose.animation.AnimatedVisibility(
-                visible = mini.active && destination?.route != Routes.PLAYER,
-                enter = slideInVertically(tween(Motion.Medium, easing = Motion.EmphasizedDecelerate)) { it } +
-                    fadeIn(tween(Motion.Short)),
-                exit = slideOutVertically(tween(Motion.Medium, easing = Motion.EmphasizedAccelerate)) { it } +
-                    fadeOut(tween(Motion.Short)),
-                modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
-                MiniPlayerOverlay(
-                    player = container.playbackHolder.player,
-                    animeTitle = mini.animeTitle,
-                    episodeLabel = mini.episodeLabel,
-                    // Detail and friends have no tab bar, so navPad is 0 there: keep the system nav inset
-                    // or the bar sits under the gesture area.
-                    bottomPadding = maxOf(navPad, systemNav),
-                    onExpand = { mini.route?.let { nav.navigate(it) } },
-                    onClose = { container.playbackHolder.stop(); mini.hide() },
-                )
-            }
+            // The floating player now lives inside the glass chrome's now-playing pill, so there is
+            // one surface and one fold instead of a stacked bar under the nav bar.
           }
             if (!rail) {
-                // Unscoped overload: inside the Row, the RowScope one would be picked otherwise.
-                // Hairline colour follows the theme: a hardcoded dark value drew a black seam
-                // across the bar in the light theme.
-                val hairline = MaterialTheme.colorScheme.outlineVariant
                 androidx.compose.animation.AnimatedVisibility(
                     visible = currentTab != null,
                     enter = slideInVertically { it },
                     exit = slideOutVertically { it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
-                    NavigationBar(
+                    LiquidGlassChrome(
+                        backdrop = glassBackdrop,
+                        tabs = glassTabs(),
+                        selectedIndex = Tab.entries.indexOf(currentTab).coerceAtLeast(0),
+                        onSelect = { index -> Tab.entries.getOrNull(index)?.let { onTab(it) } },
+                        collapsed = foldState.collapsed,
+                        onExpandRequest = { foldState.expand() },
+                        nowPlaying = miniState,
+                        onNowPlayingClick = { mini.route?.let { nav.navigate(it) } },
+                        onNowPlayingToggle = { if (container.playbackHolder.player?.isPlaying == true) container.playbackHolder.player?.pause() else container.playbackHolder.player?.play() },
+                        onNowPlayingClose = { container.playbackHolder.stop(); mini.hide() },
+                        nowPlayingVideo = if (mini.active) miniVideo else null,
+                        // The chrome owns the input; submitting hands the query to Jelajah.
+                        onSubmitSearch = { q ->
+                            if (q.isNotBlank()) {
+                                nav.navigate(Routes.explore(focus = true, query = q.trim())) {
+                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
                         modifier = Modifier
-                            .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
-                            .hazeEffect(hazeState, frostedStyle())
-                            // Hairline on top separates the bar from posters scrolling under it.
-                            .drawBehind { drawLine(hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) },
-                        containerColor = Color.Transparent,
-                    ) {
-                        Tab.entries.forEach { tab ->
-                            val selected = tab == currentTab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { onTab(tab) },
-                                icon = { Icon(if (selected) tab.selectedIcon else tab.icon, null) },
-                                label = { NavLabel(stringResource(tab.label), selected) },
-                                colors = itemColors,
-                            )
-                        }
-                    }
+                            .fillMaxWidth()
+                            .padding(
+                                start = GlassChromeInset,
+                                end = GlassChromeInset,
+                                bottom = GlassChromeInset + systemNav,
+                            ),
+                    )
                 }
             }
         }
@@ -591,4 +623,35 @@ private fun NavLabel(text: String, selected: Boolean) {
     CompositionLocalProvider(LocalDensity provides Density(d.density, navLabelFontScale(d.fontScale))) {
         Text(text, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
     }
+}
+
+/** The five tabs as the glass chrome wants them: resolved label + the filled icon when selected. */
+@Composable
+private fun glassTabs(): List<GlassTab> = Tab.entries.map { tab ->
+    GlassTab(label = stringResource(tab.label), icon = tab.selectedIcon)
+}
+
+/**
+ * Live video thumbnail for the now-playing pill. Reuses the same ExoPlayer as the full screen,
+ * so minimising never re-buffers; the controller is hidden because the pill owns the buttons.
+ */
+@Composable
+private fun MiniPlayerSurface(player: ExoPlayer?, modifier: Modifier) {
+    if (player == null) return
+    AndroidView(
+        factory = { ctx ->
+            PlayerView(ctx).apply {
+                useController = false
+                setShutterBackgroundColor(android.graphics.Color.BLACK)
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                this.player = player
+            }
+        },
+        update = { it.player = player },
+        onRelease = { it.player = null },
+        modifier = modifier,
+    )
 }

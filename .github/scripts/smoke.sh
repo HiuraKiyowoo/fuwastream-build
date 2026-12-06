@@ -5,7 +5,14 @@ set -uo pipefail
 
 APK="$1"
 OUT="${2:-screenshots}"
-PKG=com.fuwanime.app
+# Forks may ship under a different applicationId (this one is com.kahoon.app), so read it from
+# the APK instead of hardcoding the upstream package.
+AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -1)
+PKG=$("$AAPT2" dump badging "$APK" 2>/dev/null | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+[ -n "$PKG" ] || { echo "::error::Could not read the package name from $APK"; exit 1; }
+echo "testing package: $PKG"
+LAUNCH=$("$AAPT2" dump badging "$APK" 2>/dev/null | sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p")
+[ -n "$LAUNCH" ] || { echo "::error::Could not read the launchable activity from $APK"; exit 1; }
 mkdir -p "$OUT"
 
 adb install -r "$APK"
@@ -65,7 +72,7 @@ adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb shell cmd locale set-app-locales "$PKG" --locales id || true
 # Home screen first, so the launcher icon is captured with the app installed.
 adb shell input keyevent KEYCODE_HOME; sleep 3; shot 00-launcher 1
-adb shell am start -W -n "$PKG/com.fuwanime.MainActivity"
+adb shell am start -W -n "$PKG/$LAUNCH"
 # Fresh installs show the one-time 13+ gate; capture it, then clear it before walking the app.
 sleep 6; tap "Wait" >/dev/null 2>&1 || true
 shot 01a-age-gate 1
@@ -134,7 +141,7 @@ adb shell input keyevent KEYCODE_BACK; sleep 2
 tap "Koleksi" && sleep 2 && tap "Unduhan*" && shot 13-downloads 15; alive
 
 # Promo shots (also used for the promo video): each section starts from a fresh launch so one miss never derails the rest.
-relaunch() { adb shell am force-stop "$PKG"; adb shell am start -W -n "$PKG/com.fuwanime.MainActivity" >/dev/null; sleep 12; }
+relaunch() { adb shell am force-stop "$PKG"; adb shell am start -W -n "$PKG/$LAUNCH" >/dev/null; sleep 12; }
 # Bottom-nav tabs and other targets are tapped by label; a poster is tapped by offset under a section title.
 tap_below() { tap "$1" >/dev/null 2>&1 || true; local y; y=$(python3 - "$1" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
