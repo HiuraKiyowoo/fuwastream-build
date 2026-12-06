@@ -5,7 +5,12 @@ set -uo pipefail
 
 APK="$1"
 OUT="${2:-screenshots}"
-PKG=com.fuwanime.app
+# Forks may ship under a different applicationId (this one is com.kahoon.app), so read it from
+# the APK instead of hardcoding the upstream package.
+AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -1)
+PKG=$("$AAPT2" dump badging "$APK" 2>/dev/null | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+[ -n "$PKG" ] || { echo "::error::Could not read the package name from $APK"; exit 1; }
+echo "testing package: $PKG"
 mkdir -p "$OUT"
 
 adb install -r "$APK"
@@ -50,7 +55,7 @@ stop_record() { sleep 1; kill -INT $REC 2>/dev/null; wait $REC 2>/dev/null; slee
 # Every scenario starts from a fresh launch on Home, so one failed step never derails the next.
 dismiss_dialogs() { adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1; tap "Wait" >/dev/null 2>&1 || true; }
 # The app now follows the system language; the script taps Indonesian labels, so pin the app to Indonesian.
-fresh() { adb shell am force-stop "$PKG"; adb shell cmd locale set-app-locales "$PKG" --locales id >/dev/null 2>&1; sleep 1; adb shell am start -W -n "$PKG/com.fuwanime.MainActivity" >/dev/null; sleep 12; tap "Saya berusia 13 tahun atau lebih — Lanjutkan" >/dev/null 2>&1; sleep 2; dismiss_dialogs; alive; }
+fresh() { adb shell am force-stop "$PKG"; adb shell cmd locale set-app-locales "$PKG" --locales id >/dev/null 2>&1; sleep 1; adb shell am start -W -n "$PKG/.MainActivity" >/dev/null; sleep 12; tap "Saya berusia 13 tahun atau lebih — Lanjutkan" >/dev/null 2>&1; sleep 2; dismiss_dialogs; alive; }
 open_search_result() {  # $1 = query, $2 = title prefix to tap
   tap "Jelajah"; sleep 3; tap "Judul, genre, atau studio*" || adb shell input tap 540 330; sleep 1
   adb shell input text "$1"; sleep 5; adb shell input keyevent KEYCODE_BACK; sleep 1
@@ -198,7 +203,7 @@ adb shell input keyevent KEYCODE_HOME; sleep 4
 shot qa9a-pip 0
 # Tapping the PiP window shows its controls: the three custom actions must be there.
 adb shell input tap 740 1660; shot qa9a2-pip-actions 1
-adb shell am start -n "$PKG/com.fuwanime.MainActivity" >/dev/null; sleep 3
+adb shell am start -n "$PKG/.MainActivity" >/dev/null; sleep 3
 # Aspect mode is remembered across player sessions.
 open_player_settings; sleep 1; scroll_to "Isi layar" && tap "Isi layar"; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 1
 adb shell input keyevent KEYCODE_BACK; sleep 2
@@ -290,7 +295,7 @@ measure() {
   local times=() t
   for _ in 1 2 3 4 5; do
     adb shell am force-stop "$PKG"; sleep 2
-    t=$(adb shell am start -W -n "$PKG/com.fuwanime.MainActivity" | tr -d '\r' | awk -F': ' '/TotalTime/{print $2}')
+    t=$(adb shell am start -W -n "$PKG/.MainActivity" | tr -d '\r' | awk -F': ' '/TotalTime/{print $2}')
     times+=("${t:-0}"); sleep 3
   done
   echo "startup $1 TotalTime ms: ${times[*]}" >&2
