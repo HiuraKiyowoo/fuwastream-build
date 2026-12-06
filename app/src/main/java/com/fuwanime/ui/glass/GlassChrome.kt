@@ -332,7 +332,14 @@ fun LiquidGlassChrome(
                     },
                     placeholder = searchPlaceholder,
                     focusRequester = focusRequester,
-                    onSubmit = { onSubmitSearch(query) },
+                    onSubmit = {
+                        onSubmitSearch(query)
+                        // Handing the query to the results screen also puts the chrome back
+                        // into its normal pill: the field is a launcher, not a filter itself.
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        searchActive = false
+                    },
                     onClose = {
                         focusManager.clearFocus()
                         keyboard?.hide()

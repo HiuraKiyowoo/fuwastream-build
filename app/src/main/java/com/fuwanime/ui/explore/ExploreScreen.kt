@@ -132,9 +132,18 @@ fun availableAnimeGenres(matureContent: Boolean): List<String> =
     if (matureContent) GeneralAnimeGenres + MATURE_ANIME_GENRES else GeneralAnimeGenres
 
 @Composable
-fun ExploreRoute(focusSearch: Boolean, onAnimeClick: OpenAnime, onMangaClick: (String) -> Unit) {
+fun ExploreRoute(
+    focusSearch: Boolean,
+    initialQuery: String = "",
+    onAnimeClick: OpenAnime,
+    onMangaClick: (String) -> Unit,
+) {
     val vm: ExploreViewModel = fuwaViewModel { c, h ->
         ExploreViewModel(c.animeRepository, c.libraryRepository, c.mangaRepository, c.settingsStore, h)
+    }
+    // A query submitted from the glass chrome's search field lands here.
+    LaunchedEffect(initialQuery) {
+        if (initialQuery.isNotBlank()) vm.submitSearch(initialQuery)
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val recent by vm.recentSearches.collectAsStateWithLifecycle()

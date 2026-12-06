@@ -61,6 +61,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -129,7 +130,7 @@ import com.fuwanime.ui.transfer.QrScanRoute
 
 internal object Routes {
     const val HOME = "home"
-    const val EXPLORE = "explore?genre={genre}&focus={focus}"
+    const val EXPLORE = "explore?genre={genre}&focus={focus}&q={q}"
     const val SCHEDULE = "schedule"
     const val LIBRARY = "library"
     const val DETAIL = "detail/{animeId}?from={from}"
@@ -150,8 +151,8 @@ internal object Routes {
 
     fun legal(type: String) = "legal/${Uri.encode(type)}"
 
-    fun explore(genre: String? = null, focus: Boolean = false) =
-        "explore?genre=${Uri.encode(genre.orEmpty())}&focus=$focus"
+    fun explore(genre: String? = null, focus: Boolean = false, query: String = "") =
+        "explore?genre=${Uri.encode(genre.orEmpty())}&focus=$focus&q=${Uri.encode(query)}"
 
     /** [from] names the row the poster was tapped in; it keys the shared poster transition. */
     fun detail(animeId: String, from: String? = null) =
@@ -418,11 +419,13 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
                             arguments = listOf(
                                 navArgument("genre") { type = NavType.StringType; defaultValue = "" },
                                 navArgument("focus") { type = NavType.BoolType; defaultValue = false },
+                                navArgument("q") { type = NavType.StringType; defaultValue = "" },
                             ),
                         ) { entry ->
                             Scoped {
                                 ExploreRoute(
                                     focusSearch = entry.arguments?.getBoolean("focus") == true,
+                                    initialQuery = entry.arguments?.getString("q").orEmpty(),
                                     onAnimeClick = openAnime,
                                     onMangaClick = openManga,
                                 )
@@ -590,6 +593,15 @@ fun FuwaNavHost(initialTarget: LaunchTarget? = null, onInitialTargetConsumed: ()
                         onNowPlayingToggle = { if (container.playbackHolder.player?.isPlaying == true) container.playbackHolder.player?.pause() else container.playbackHolder.player?.play() },
                         onNowPlayingClose = { container.playbackHolder.stop(); mini.hide() },
                         nowPlayingVideo = if (mini.active) miniVideo else null,
+                        // The chrome owns the input; submitting hands the query to Jelajah.
+                        onSubmitSearch = { q ->
+                            if (q.isNotBlank()) {
+                                nav.navigate(Routes.explore(focus = true, query = q.trim())) {
+                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
